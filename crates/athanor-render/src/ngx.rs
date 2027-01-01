@@ -360,6 +360,13 @@ impl Ngx {
         }
         if let Some(d) = &exe {
             dirs.extend([wide(d), wide(&d.join("dlss"))]);
+            // Tests run from `deps`, a folder below where the build puts the library's files:
+            // without them it takes whatever version the driver has of some, and misses others.
+            if cfg!(test)
+                && let Some(up) = d.parent()
+            {
+                dirs.push(wide(up));
+            }
         }
         let paths: Vec<*const u16> = dirs.iter().map(|d| d.as_ptr()).collect();
         let data = std::env::temp_dir().join("athanor-dlss");
