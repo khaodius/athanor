@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 - 2027-01-01
 
 - A setup program: installs for your account without administrator rights, adds a Start menu entry,
   and can put `ath` on `PATH`. The portable `.zip` stays.

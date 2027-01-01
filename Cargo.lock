@@ -457,7 +457,7 @@ dependencies = [
 
 [[package]]
 name = "athanor"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "athanor-actors",
@@ -492,7 +492,7 @@ dependencies = [
 
 [[package]]
 name = "athanor-actors"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "athanor-crypto",
  "athanor-fivem",
@@ -505,7 +505,7 @@ dependencies = [
 
 [[package]]
 name = "athanor-catalog"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "athanor-crypto",
  "athanor-formats",
@@ -518,7 +518,7 @@ dependencies = [
 
 [[package]]
 name = "athanor-cli"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "athanor-actors",
@@ -545,7 +545,7 @@ dependencies = [
 
 [[package]]
 name = "athanor-crypto"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "aes",
  "miniz_oxide 0.8.9",
@@ -556,7 +556,7 @@ dependencies = [
 
 [[package]]
 name = "athanor-dock"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -564,7 +564,7 @@ dependencies = [
 
 [[package]]
 name = "athanor-fivem"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "athanor-crypto",
  "athanor-formats",
@@ -578,7 +578,7 @@ dependencies = [
 
 [[package]]
 name = "athanor-formats"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "athanor-crypto",
  "athanor-rpf",
@@ -588,7 +588,7 @@ dependencies = [
 
 [[package]]
 name = "athanor-game"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "athanor-crypto",
  "athanor-formats",
@@ -599,7 +599,7 @@ dependencies = [
 
 [[package]]
 name = "athanor-lod"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "athanor-crypto",
  "athanor-formats",
@@ -611,7 +611,7 @@ dependencies = [
 
 [[package]]
 name = "athanor-mods"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "athanor-crypto",
  "athanor-rpf",
@@ -625,7 +625,7 @@ dependencies = [
 
 [[package]]
 name = "athanor-render"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "athanor-crypto",
@@ -642,7 +642,7 @@ dependencies = [
 
 [[package]]
 name = "athanor-rpf"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "athanor-crypto",
  "libdeflater",
@@ -653,7 +653,7 @@ dependencies = [
 
 [[package]]
 name = "athanor-settings"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "athanor-dock",
  "serde",
@@ -663,7 +663,7 @@ dependencies = [
 
 [[package]]
 name = "athanor-texture"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "athanor-crypto",
  "athanor-formats",
@@ -678,7 +678,7 @@ dependencies = [
 
 [[package]]
 name = "athanor-theme"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "athanor-settings",
  "bite-gpui",
@@ -686,7 +686,7 @@ dependencies = [
 
 [[package]]
 name = "athanor-updater"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "athanor-zip",
  "base64",
@@ -701,7 +701,7 @@ dependencies = [
 
 [[package]]
 name = "athanor-world"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "athanor-crypto",
  "athanor-fivem",
@@ -713,7 +713,7 @@ dependencies = [
 
 [[package]]
 name = "athanor-xml"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "athanor-crypto",
  "athanor-formats",
@@ -726,7 +726,7 @@ dependencies = [
 
 [[package]]
 name = "athanor-zip"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "athanor-rpf",
  "memchr",
