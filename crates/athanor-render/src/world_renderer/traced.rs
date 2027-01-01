@@ -1353,7 +1353,9 @@ mod tests {
         let mut models: HashMap<u32, ModelSlot> = HashMap::default();
         models.insert(1, town);
         b.submit();
-        let env = Environment { renderer: Renderer::PathTraced, ..Default::default() };
+        let mut env = Environment { renderer: Renderer::PathTraced, ..Default::default() };
+        // Not DLSS: its library is one a process, and another test may be using it.
+        env.tracing.denoiser = Denoiser::BuiltIn;
         let mut slots = HashMap::default();
         let items = [item(1, [0.; 3], &cam)];
         let none = HashMap::default();

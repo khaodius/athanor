@@ -23,7 +23,8 @@ pub struct Descriptors {
     capacity: u32,
 }
 
-/// Views kept back from streamed content, or an eighth of a small heap.
+/// Views kept back from streamed content, or a sixteenth of a small heap: fewer than
+/// [`Descriptors::excess`] starts at, so eviction begins before streaming stops.
 const RESERVE: u32 = 4096;
 
 impl Descriptors {
@@ -58,7 +59,7 @@ impl Descriptors {
     /// A view for streamed content, which can do without: none once few are left,
     /// which the frame's own targets need.
     pub fn alloc_streamed(&mut self) -> Option<u32> {
-        let kept = RESERVE.min(self.capacity / 8);
+        let kept = RESERVE.min(self.capacity / 16);
         (self.used() + kept < self.capacity).then(|| self.alloc()).flatten()
     }
 
