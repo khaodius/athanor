@@ -1,0 +1,21 @@
+[package]
+name = "athanor-lod"
+description = "LOD and occluder generation: LOD and SLOD map files, proxy meshes and occluders from a set of entities"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+rayon.workspace = true
+athanor-crypto.workspace = true
+athanor-formats.workspace = true
+athanor-game.workspace = true
+athanor-world.workspace = true
+athanor-xml.workspace = true
+
+[lints]
+workspace = true

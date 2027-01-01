@@ -1,0 +1,21 @@
+[package]
+name = "athanor-world"
+description = "The world as the viewer and editor see it: camera, streaming, LOD selection and GPU-ready meshes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+rayon.workspace = true
+log.workspace = true
+athanor-crypto.workspace = true
+athanor-fivem.workspace = true
+athanor-formats.workspace = true
+athanor-game.workspace = true
+
+[lints]
+workspace = true

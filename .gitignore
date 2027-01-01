@@ -1,0 +1,8 @@
+/target
+/dist
+# NVIDIA's DLSS library, put there by scripts/fetch-dlss.ps1.
+/vendor
+# Key material extracted from a game executable never belongs in the repository.
+*.key
+keys.bin
+gtav_*.dat

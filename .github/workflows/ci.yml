@@ -1,0 +1,126 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - docs/**
+      - LICENSE
+  pull_request:
+    paths-ignore:
+      - "**.md"
+      - docs/**
+      - LICENSE
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+# Every run keeps its work for the next one, so a run only redoes what changed:
+# - A Dev Drive (ReFS, no Defender scanning) holds the checkout, CARGO_HOME, RUSTUP_HOME and
+#   target/. Windows runners spend much of a Rust build on NTFS metadata; this removes most of it.
+# - Swatinem/rust-cache keeps the registry, git dependencies and compiled dependencies, keyed on
+#   Cargo.lock and the toolchain. Only main saves; pull requests restore main's cache.
+# - sccache keeps every rustc and C compiler output in the Actions cache, so a dependency whose
+#   rust-cache entry was evicted or invalidated still compiles from cache, crate by crate.
+# - Incremental compilation is off: it does not survive caching and defeats sccache.
+# - Documentation-only changes run nothing.
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_NET_RETRY: "10"
+  RUSTC_WRAPPER: sccache
+  SCCACHE_GHA_ENABLED: "true"
+  SCCACHE_CACHE_SIZE: 4G
+
+jobs:
+  check:
+    name: Check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: samypr100/setup-dev-drive@v3
+        with:
+          drive-size: 16GB
+          drive-format: ReFS
+          workspace-copy: true
+          env-mapping: |
+            CARGO_HOME,{{ DEV_DRIVE }}/.cargo
+            RUSTUP_HOME,{{ DEV_DRIVE }}/.rustup
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt, clippy
+
+      - uses: mozilla-actions/sccache-action@v0.0.9
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ env.DEV_DRIVE_WORKSPACE }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
+
+      - name: Formatting
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        run: cargo test --workspace --locked
+
+      - name: Cache statistics
+        if: always()
+        run: sccache --show-stats
+
+  build:
+    name: Release build
+    needs: check
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: samypr100/setup-dev-drive@v3
+        with:
+          drive-size: 16GB
+          drive-format: ReFS
+          workspace-copy: true
+          env-mapping: |
+            CARGO_HOME,{{ DEV_DRIVE }}/.cargo
+            RUSTUP_HOME,{{ DEV_DRIVE }}/.rustup
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: mozilla-actions/sccache-action@v0.0.9
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ env.DEV_DRIVE_WORKSPACE }}
+          shared-key: release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        run: cargo build --release --locked --workspace --bins
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: athanor-windows-x64
+          path: |
+            ${{ env.DEV_DRIVE_WORKSPACE }}/target/x86_64-pc-windows-msvc/release/*.exe
+          if-no-files-found: error
+          retention-days: 14

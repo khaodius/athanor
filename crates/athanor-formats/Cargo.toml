@@ -1,0 +1,19 @@
+[package]
+name = "athanor-formats"
+description = "Zero-copy readers for GTA V legacy game files: textures, drawables, maps, collisions, meta"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+memchr.workspace = true
+athanor-crypto.workspace = true
+athanor-rpf.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

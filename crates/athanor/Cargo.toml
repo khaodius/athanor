@@ -1,0 +1,61 @@
+[package]
+name = "athanor"
+description = "GTA V world viewer, map editor and archive explorer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "athanor"
+path = "src/main.rs"
+
+[dependencies]
+log.workspace = true
+anyhow.workspace = true
+gpui.workspace = true
+gpui_interop.workspace = true
+image = { version = "0.25", default-features = false }
+memchr.workspace = true
+miniz_oxide.workspace = true
+rayon.workspace = true
+athanor-actors.workspace = true
+athanor-catalog.workspace = true
+athanor-cli.workspace = true
+athanor-crypto.workspace = true
+athanor-game.workspace = true
+athanor-lod.workspace = true
+athanor-mods.workspace = true
+athanor-render.workspace = true
+athanor-rpf.workspace = true
+athanor-settings.workspace = true
+athanor-formats.workspace = true
+athanor-dock.workspace = true
+athanor-fivem.workspace = true
+athanor-texture.workspace = true
+athanor-xml.workspace = true
+athanor-theme.workspace = true
+athanor-updater.workspace = true
+athanor-world.workspace = true
+unicode-segmentation = "1"
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Gdi",
+    "Win32_Media",
+    "Win32_Media_Audio",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+winresource.workspace = true
+
+[lints]
+workspace = true

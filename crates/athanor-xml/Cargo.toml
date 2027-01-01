@@ -1,0 +1,22 @@
+[package]
+name = "athanor-xml"
+description = "CodeWalker-compatible XML for GTA V legacy files: export and import of meta, texture dictionaries, collisions and drawables"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+athanor-crypto.workspace = true
+athanor-formats.workspace = true
+athanor-rpf.workspace = true
+athanor-texture.workspace = true
+memchr.workspace = true
+rayon.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

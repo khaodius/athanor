@@ -1,0 +1,17 @@
+[package]
+name = "athanor-theme"
+description = "Palettes and the theme every Athanor view draws with"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui.workspace = true
+athanor-settings.workspace = true
+
+[lints]
+workspace = true

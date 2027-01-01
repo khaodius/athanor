@@ -1,0 +1,12 @@
+[build]
+target = "x86_64-pc-windows-msvc"
+
+[target.x86_64-pc-windows-msvc]
+# The static CRT keeps the binary free of a VC++ redistributable. SIMD paths (SHA-NI, AES-NI,
+# AVX2) are picked at run time, so one binary runs at full speed on every CPU that runs the game.
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[alias]
+# Format crates are plain Rust over byte slices; their unit tests also run on a non-Windows
+# development machine with `cargo host-test -p <crate>`.
+host-test = "test --target x86_64-unknown-linux-gnu"

@@ -1,0 +1,20 @@
+[package]
+name = "athanor-game"
+description = "Game file system and world index for GTA V legacy: every archive, every file, every archetype and map"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+rayon.workspace = true
+athanor-crypto.workspace = true
+athanor-formats.workspace = true
+athanor-rpf.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

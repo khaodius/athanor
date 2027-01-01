@@ -1,0 +1,51 @@
+[package]
+name = "athanor-cli"
+description = "Command line for Athanor: archives, keys and hashes without a window"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "ath"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+rayon.workspace = true
+athanor-actors.workspace = true
+athanor-catalog.workspace = true
+athanor-crypto.workspace = true
+athanor-fivem.workspace = true
+athanor-texture.workspace = true
+athanor-xml.workspace = true
+athanor-formats.workspace = true
+athanor-game.workspace = true
+athanor-lod.workspace = true
+athanor-mods.workspace = true
+athanor-rpf.workspace = true
+athanor-settings.workspace = true
+athanor-updater.workspace = true
+athanor-world.workspace = true
+serde.workspace = true
+toml.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_Registry",
+    "Win32_System_Console",
+] }
+
+[build-dependencies]
+winresource.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,24 @@
+[package]
+name = "athanor-texture"
+description = "Texture editing for GTA V legacy files: decode, encode, resize, mips, format conversion and rebuilding .ytd and embedded texture dictionaries"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+athanor-crypto.workspace = true
+athanor-formats.workspace = true
+athanor-rpf.workspace = true
+thiserror.workspace = true
+rayon.workspace = true
+intel_tex_2 = "0.5"
+bcdec_rs = "0.2"
+png = "0.18"
+fast_image_resize = "6"
+
+[lints]
+workspace = true
