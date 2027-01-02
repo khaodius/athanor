@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 - 2027-01-02
 
 - Dragging to move the camera keeps the mouse inside the view, in the world view and the model, ped
   and vehicle viewers. The camera turns however far the drag goes, and the pointer comes back where
