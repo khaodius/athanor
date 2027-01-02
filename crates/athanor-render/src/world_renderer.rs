@@ -1784,8 +1784,8 @@ pub struct WorldRenderer {
     overlay: Vec<LineVertex>,
     /// The water quads as one static mesh, made once water.xml has loaded.
     water_mesh: Option<CollisionMesh>,
-    /// The water edit count `water_mesh` was made at.
-    water_built: u32,
+    /// The water edit count `water_mesh` was made at, and whether with the island's water.
+    water_built: (u32, bool),
     sprites: Vec<LineVertex>,
     tris: Vec<LineVertex>,
     /// CodeWalker's selection mode index; 0 picks entities.
@@ -2562,7 +2562,7 @@ impl WorldRenderer {
             lines: Vec::new(),
             overlay: Vec::new(),
             water_mesh: None,
-            water_built: 0,
+            water_built: (0, false),
             sprites: Vec::new(),
             tris: Vec::new(),
             selection_mode: 0,
@@ -6110,8 +6110,9 @@ impl WorldRenderer {
         uploaded?;
         self.copies.submit().context("the frame's copies")?;
         // The water quads become one static mesh once water.xml has loaded, and again after
-        // each edit.
-        if self.water_built != self.streamer.water_version
+        // each edit and when Cayo Perico is switched on or off.
+        let water_now = (self.streamer.water_version, self.streamer.filter.cayo_perico);
+        if self.water_built != water_now
             && let Some(old) = self.water_mesh.take()
         {
             self.retire(old);
@@ -6119,8 +6120,8 @@ impl WorldRenderer {
         if self.water_mesh.is_none()
             && let Some(w) = self.streamer.water.clone()
         {
-            self.water_built = self.streamer.water_version;
-            let v: Vec<_> = w.surface().iter().flat_map(water_quad_triangles).collect();
+            self.water_built = water_now;
+            let v: Vec<_> = w.surface(water_now.1).iter().flat_map(water_quad_triangles).collect();
             log::info!("water: {} quads, {} drawn", w.quads.len(), v.len() / 6);
             self.water_mesh = Some(self.line_mesh(device, list, &v)?);
         }

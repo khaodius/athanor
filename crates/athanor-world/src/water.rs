@@ -204,16 +204,20 @@ impl WaterQuad {
 impl Water {
     /// The water to draw: the visible quads, the island's cut where the main map's already
     /// cover them (the two files overlap, and water drawn twice is darker), and the open sea
-    /// around them all. Made for drawing only; what is edited and saved stays `quads`.
-    pub fn surface(&self) -> Vec<WaterQuad> {
-        let mut out = Vec::with_capacity(self.quads.len() + 64);
-        let main: Vec<&WaterQuad> = self
-            .quads
+    /// around them all. Without `island` its quads are left out and the open sea lies there
+    /// instead: they go round its land, which would be a hole in the sea while it is not drawn.
+    /// Made for drawing only; what is edited and saved stays `quads`.
+    pub fn surface(&self, island: bool) -> Vec<WaterQuad> {
+        let quads: Vec<&WaterQuad> =
+            self.quads.iter().filter(|q| q.has_area() && (island || !q.island)).collect();
+        let mut out = Vec::with_capacity(quads.len() + 64);
+        let main: Vec<&WaterQuad> = quads
             .iter()
+            .copied()
             .filter(|q| !q.island && !q.invisible && q.kind == 0 && q.is_sea())
             .collect();
         let (mut parts, mut next) = (Vec::new(), Vec::new());
-        for q in self.quads.iter().filter(|q| !q.invisible && q.has_area()) {
+        for &q in quads.iter().filter(|q| !q.invisible) {
             if !(q.island && q.kind == 0 && q.is_sea()) {
                 out.push(*q);
                 continue;
@@ -229,84 +233,84 @@ impl Water {
             }
             out.extend_from_slice(&parts);
         }
-        self.open_sea(&mut out);
+        open_sea(&quads, &mut out);
         out
     }
+}
 
-    /// Appends the sea from the files' outer edges to the horizon. The files stop a few
-    /// kilometres offshore, each at a rectangle of its own, and their edges would show as steps
-    /// on the horizon. Only what is open to the outside is filled: dry land the quads leave out
-    /// is ringed by them.
-    fn open_sea(&self, out: &mut Vec<WaterQuad>) {
-        let inside =
-            |q: &&WaterQuad| q.is_sea() && q.min.iter().chain(&q.max).all(|v| v.abs() < SEA_REACH);
-        let sea: Vec<&WaterQuad> = self.quads.iter().filter(inside).collect();
-        if sea.is_empty() {
-            return;
+/// Appends the sea from the files' outer edges to the horizon. The files stop a few
+/// kilometres offshore, each at a rectangle of its own, and their edges would show as steps
+/// on the horizon. Only what is open to the outside is filled: dry land the quads leave out
+/// is ringed by them.
+fn open_sea(quads: &[&WaterQuad], out: &mut Vec<WaterQuad>) {
+    let inside =
+        |q: &&WaterQuad| q.is_sea() && q.min.iter().chain(&q.max).all(|v| v.abs() < SEA_REACH);
+    let sea: Vec<&WaterQuad> = quads.iter().copied().filter(inside).collect();
+    if sea.is_empty() {
+        return;
+    }
+    // A grid with a line at every quad's edge: each cell is wholly covered or wholly not.
+    let lines = |k: usize| {
+        let mut v: Vec<f32> = sea.iter().flat_map(|q| [q.min[k], q.max[k]]).collect();
+        v.extend([-SEA_REACH, SEA_REACH]);
+        v.sort_unstable_by(f32::total_cmp);
+        v.dedup();
+        v
+    };
+    let (xs, ys) = (lines(0), lines(1));
+    let (w, h) = (xs.len() - 1, ys.len() - 1);
+    const COVERED: u8 = 1;
+    const OPEN: u8 = 2;
+    let mut cells = vec![0u8; w * h];
+    for q in &sea {
+        let at = |v: &[f32], x: f32| v.partition_point(|&l| l < x);
+        let (x0, x1) = (at(&xs, q.min[0]), at(&xs, q.max[0]));
+        for y in at(&ys, q.min[1])..at(&ys, q.max[1]) {
+            cells[y * w + x0..y * w + x1].fill(COVERED);
         }
-        // A grid with a line at every quad's edge: each cell is wholly covered or wholly not.
-        let lines = |k: usize| {
-            let mut v: Vec<f32> = sea.iter().flat_map(|q| [q.min[k], q.max[k]]).collect();
-            v.extend([-SEA_REACH, SEA_REACH]);
-            v.sort_unstable_by(f32::total_cmp);
-            v.dedup();
-            v
-        };
-        let (xs, ys) = (lines(0), lines(1));
-        let (w, h) = (xs.len() - 1, ys.len() - 1);
-        const COVERED: u8 = 1;
-        const OPEN: u8 = 2;
-        let mut cells = vec![0u8; w * h];
-        for q in &sea {
-            let at = |v: &[f32], x: f32| v.partition_point(|&l| l < x);
-            let (x0, x1) = (at(&xs, q.min[0]), at(&xs, q.max[0]));
-            for y in at(&ys, q.min[1])..at(&ys, q.max[1]) {
-                cells[y * w + x0..y * w + x1].fill(COVERED);
+    }
+    // The quads lie inside the reach, so the first cell is outside them all.
+    cells[0] = OPEN;
+    let mut stack = vec![0usize];
+    while let Some(i) = stack.pop() {
+        let (x, y) = (i % w, i / w);
+        for (ok, n) in [
+            (x > 0, i.wrapping_sub(1)),
+            (x + 1 < w, i + 1),
+            (y > 0, i.wrapping_sub(w)),
+            (y + 1 < h, i + w),
+        ] {
+            if ok && cells[n] == 0 {
+                cells[n] = OPEN;
+                stack.push(n);
             }
         }
-        // The quads lie inside the reach, so the first cell is outside them all.
-        cells[0] = OPEN;
-        let mut stack = vec![0usize];
-        while let Some(i) = stack.pop() {
-            let (x, y) = (i % w, i / w);
-            for (ok, n) in [
-                (x > 0, i.wrapping_sub(1)),
-                (x + 1 < w, i + 1),
-                (y > 0, i.wrapping_sub(w)),
-                (y + 1 < h, i + w),
-            ] {
-                if ok && cells[n] == 0 {
-                    cells[n] = OPEN;
-                    stack.push(n);
-                }
+    }
+    // Rows of open cells joined into runs, and equal runs of following rows into one quad.
+    let runs = |y: usize| {
+        let row = &cells[y * w..(y + 1) * w];
+        let mut v: Vec<(usize, usize)> = Vec::new();
+        for (x, _) in row.iter().enumerate().filter(|(_, c)| **c == OPEN) {
+            match v.last_mut() {
+                Some(r) if r.1 == x => r.1 = x + 1,
+                _ => v.push((x, x + 1)),
             }
         }
-        // Rows of open cells joined into runs, and equal runs of following rows into one quad.
-        let runs = |y: usize| {
-            let row = &cells[y * w..(y + 1) * w];
-            let mut v: Vec<(usize, usize)> = Vec::new();
-            for (x, _) in row.iter().enumerate().filter(|(_, c)| **c == OPEN) {
-                match v.last_mut() {
-                    Some(r) if r.1 == x => r.1 = x + 1,
-                    _ => v.push((x, x + 1)),
-                }
-            }
-            v
-        };
-        let (mut y0, mut now) = (0, runs(0));
-        for y in 1..=h {
-            let next = if y < h { runs(y) } else { Vec::new() };
-            if y < h && next == now {
-                continue;
-            }
-            out.extend(now.iter().map(|&(a, b)| WaterQuad {
-                min: [xs[a], ys[y0]],
-                max: [xs[b], ys[y]],
-                alpha: [SEA_ALPHA; 4],
-                ..Default::default()
-            }));
-            (y0, now) = (y, next);
+        v
+    };
+    let (mut y0, mut now) = (0, runs(0));
+    for y in 1..=h {
+        let next = if y < h { runs(y) } else { Vec::new() };
+        if y < h && next == now {
+            continue;
         }
+        out.extend(now.iter().map(|&(a, b)| WaterQuad {
+            min: [xs[a], ys[y0]],
+            max: [xs[b], ys[y]],
+            alpha: [SEA_ALPHA; 4],
+            ..Default::default()
+        }));
+        (y0, now) = (y, next);
     }
 }
 
@@ -381,13 +385,16 @@ mod tests {
                 sea([-4000., 7000.], [4500., 8000.], false),
                 sea([-4000., -3000.], [-3000., 7000.], false),
                 sea([3000., -3000.], [4500., 7000.], false),
-                sea([2700., -7150.], [6700., -3150.], true),
+                // Round the island's land.
+                sea([2700., -4300.], [6700., -3150.], true),
+                sea([2700., -7150.], [6700., -5900.], true),
+                sea([2700., -5900.], [3900., -4300.], true),
+                sea([5600., -5900.], [6700., -4300.], true),
                 // A lake, which is not sea.
                 WaterQuad { z: 30., ..sea([0., 0.], [100., 100.], false) },
             ],
             ..Default::default()
         };
-        let s = w.surface();
         let mut at = Vec::new();
         for x in (-119_963..120_000).step_by(1700) {
             for y in (-119_963..120_000).step_by(1700) {
@@ -399,20 +406,25 @@ mod tests {
                 at.push((x as f32, y as f32));
             }
         }
-        for (x, y) in at {
-            let land = x > -3000. && x < 3000. && y > -3000. && y < 7000.;
-            let lake = x > 0. && x < 100. && y > 0. && y < 100.;
-            assert_eq!(over(&s, x, y), usize::from(!land || lake), "at {x}, {y}");
+        for island in [true, false] {
+            let s = w.surface(island);
+            for &(x, y) in &at {
+                let land = x > -3000. && x < 3000. && y > -3000. && y < 7000.;
+                let isle = island && x > 3900. && x < 5600. && y > -5900. && y < -4300.;
+                let lake = x > 0. && x < 100. && y > 0. && y < 100.;
+                let want = usize::from(!(land || isle) || lake);
+                assert_eq!(over(&s, x, y), want, "at {x}, {y}, island {island}");
+            }
+            assert!(s.len() < 30, "{} quads", s.len());
+            assert!(s.iter().all(|q| q.alpha == [26.; 4]));
         }
-        assert!(s.len() < 30, "{} quads", s.len());
-        assert!(s.iter().all(|q| q.alpha == [26.; 4]));
     }
 
     #[test]
     fn no_water_stays_none() {
-        assert!(Water::default().surface().is_empty());
+        assert!(Water::default().surface(true).is_empty());
         let gone = Water { quads: vec![WaterQuad::default()], ..Default::default() };
-        assert!(gone.surface().is_empty());
+        assert!(gone.surface(true).is_empty());
     }
 
     #[test]

@@ -4,7 +4,8 @@
 
 - World view: the sea reaches the horizon. It stopped where the game's water files do, a few
   kilometres offshore, and the island's water stuck out past the main map's, which showed as a
-  slanted cut on the horizon. Where the two files overlap the water is no longer drawn twice.
+  slanted cut on the horizon. Where the two files overlap the water is no longer drawn twice,
+  and with Cayo Perico off the sea closes over the hole its land left.
 
 ## 0.1.0 - 2027-01-01
 
