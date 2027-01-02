@@ -29,16 +29,16 @@ use athanor_world::mesh::{Blend, convert};
 use athanor_world::texture::TextureData;
 use gpui::{
     Context, DirectXRenderer, DirectXSource, FocusHandle, Global, Image, ImageFormat, ImageSource,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ObjectFit, PathPromptOptions, Pixels, Point, Render, RenderImage, ScrollWheelEvent,
-    SharedDirectXFence, SharedDirectXSurface, SharedString, StyledImage, SurfaceSource, Task,
-    Window, div, gpu_canvas, img, prelude::*, px,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, PathPromptOptions, Pixels,
+    Point, Render, RenderImage, ScrollWheelEvent, SharedDirectXFence, SharedDirectXSurface,
+    SharedString, StyledImage, SurfaceSource, Task, Window, div, gpu_canvas, img, prelude::*, px,
 };
 use windows::Win32::Foundation::HANDLE;
 
 use super::{Section, Source, model, names, pixels, png, sections_element};
 use crate::explorer::index::Index;
 use crate::state::state;
+use crate::ui::camera_drag::{self, CameraDrag, DragCamera};
 use crate::ui::form::{caption, checkbox, hint, tabs};
 use crate::ui::widgets::{ButtonStyle, button, empty_state, segmented, thousands};
 
@@ -523,7 +523,7 @@ pub struct ModelWindow {
     scene_sent: bool,
     options: ModelOptions,
     tab: Tab,
-    drag: Option<(MouseButton, Point<Pixels>)>,
+    drag: Option<CameraDrag>,
     bounds: Rc<Cell<[f32; 4]>>,
     notice: Option<String>,
     focus: FocusHandle,
@@ -1012,6 +1012,27 @@ impl ModelWindow {
     }
 }
 
+impl DragCamera for ModelWindow {
+    fn camera_drag(&mut self) -> &mut Option<CameraDrag> {
+        &mut self.drag
+    }
+
+    fn dragged(
+        &mut self,
+        button: MouseButton,
+        d: Point<Pixels>,
+        window: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        let (dx, dy) = self.norm_delta(d);
+        match button {
+            MouseButton::Left => self.with(|vp| vp.orbit(-dx * 6.0, dy * 4.0)),
+            _ => self.with(|vp| vp.pan(dx, dy)),
+        }
+        window.refresh();
+    }
+}
+
 impl Render for ModelWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx).clone();
@@ -1077,9 +1098,9 @@ impl Render for ModelWindow {
         .size_full();
 
         let press = |button: MouseButton| {
-            cx.listener(move |this: &mut Self, e: &MouseDownEvent, window: &mut Window, cx| {
+            cx.listener(move |this: &mut Self, _: &MouseDownEvent, window: &mut Window, cx| {
                 window.focus(&this.focus, cx);
-                this.drag = Some((button, e.position));
+                CameraDrag::begin(this, button, this.bounds.get(), window, cx);
             })
         };
         let stage_error = self
@@ -1107,36 +1128,6 @@ impl Render for ModelWindow {
             .on_mouse_down(MouseButton::Left, press(MouseButton::Left))
             .on_mouse_down(MouseButton::Right, press(MouseButton::Right))
             .on_mouse_down(MouseButton::Middle, press(MouseButton::Middle))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, _| this.drag = None),
-            )
-            .on_mouse_up(
-                MouseButton::Right,
-                cx.listener(|this, _: &MouseUpEvent, _, _| this.drag = None),
-            )
-            .on_mouse_up(
-                MouseButton::Middle,
-                cx.listener(|this, _: &MouseUpEvent, _, _| this.drag = None),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, _| this.drag = None),
-            )
-            .on_mouse_up_out(
-                MouseButton::Right,
-                cx.listener(|this, _: &MouseUpEvent, _, _| this.drag = None),
-            )
-            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, _| {
-                let Some((button, from)) = this.drag else { return };
-                this.drag = Some((button, e.position));
-                let (dx, dy) = this.norm_delta(e.position - from);
-                match button {
-                    MouseButton::Left => this.with(|vp| vp.orbit(-dx * 6.0, dy * 4.0)),
-                    _ => this.with(|vp| vp.pan(dx, dy)),
-                }
-                window.refresh();
-            }))
             .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, window, _| {
                 let dy = f32::from(e.delta.pixel_delta(px(20.)).y);
                 this.with(|vp| vp.zoom((-dy * 0.002).exp()));
@@ -1149,6 +1140,7 @@ impl Render for ModelWindow {
                 }
             }))
             .child(canvas)
+            .child(camera_drag::listener(cx))
             .children(overlay.map(|o| div().absolute().inset_0().bg(t.viewport).child(o)));
 
         let this = cx.entity().downgrade();

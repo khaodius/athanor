@@ -34,6 +34,7 @@ use gpui::{
 use windows::Win32::Foundation::HANDLE;
 
 use crate::state::{AppState, StateEvent};
+use crate::ui::camera_drag::{self, CameraDrag, DragCamera};
 use crate::world::bridge;
 
 /// Where opening the game has got to.
@@ -256,8 +257,8 @@ pub struct ViewportView {
     world_set: bool,
     summary: Option<String>,
     dlc: Vec<String>,
-    /// The button held for a drag, and where the pointer was.
-    drag: Option<(MouseButton, Point<Pixels>)>,
+    /// The camera drag under way.
+    drag: Option<CameraDrag>,
     /// Where a left press started, to tell a click from a drag.
     press: Option<Point<Pixels>>,
     /// The canvas's bounds in window pixels: origin x, y, width, height.
@@ -1294,6 +1295,25 @@ impl ViewportView {
     }
 }
 
+impl DragCamera for ViewportView {
+    fn camera_drag(&mut self) -> &mut Option<CameraDrag> {
+        &mut self.drag
+    }
+
+    fn dragged(
+        &mut self,
+        button: MouseButton,
+        d: Point<Pixels>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.drag.as_ref().is_some_and(CameraDrag::moved) {
+            self.press = None;
+        }
+        self.drag_to(button, d, cx);
+    }
+}
+
 /// Where Ctrl+S writes edited map files: the open project's folder, or
 /// `Documents\athanor\project`.
 pub fn project_dir(state: &Entity<AppState>, cx: &gpui::App) -> std::path::PathBuf {
@@ -1522,20 +1542,12 @@ impl Render for ViewportView {
                         return;
                     }
                 }
-                this.drag = Some((button, e.position));
+                CameraDrag::begin(this, button, this.bounds.get(), window, cx);
                 if button == MouseButton::Left {
                     this.press = Some(e.position);
                 }
             })
         };
-        let release = |button: MouseButton| {
-            cx.listener(move |this: &mut Self, _: &MouseUpEvent, _: &mut Window, _| {
-                if this.drag.is_some_and(|(b, _)| b == button) {
-                    this.drag = None;
-                }
-            })
-        };
-
         div()
             .id("viewport")
             .key_context("Viewport")
@@ -1565,7 +1577,6 @@ impl Render for ViewportView {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseUpEvent, _, cx| {
-                    this.drag = None;
                     if this.end_grass_stroke(cx) {
                         this.press = None;
                         return;
@@ -1588,11 +1599,9 @@ impl Render for ViewportView {
                     }
                 }),
             )
-            .on_mouse_up(MouseButton::Right, release(MouseButton::Right))
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| {
-                    this.drag = None;
                     this.end_grass_stroke(cx);
                     if this.gizmo_drag {
                         this.gizmo_drag = false;
@@ -1600,20 +1609,11 @@ impl Render for ViewportView {
                     }
                 }),
             )
-            .on_mouse_up_out(MouseButton::Right, release(MouseButton::Right))
-            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, _| {
                 let at = this.norm(e.position);
                 this.with(|vp| vp.set_mouse(Some(at)));
                 if this.grass_stroke {
                     this.grass_at(e.position);
-                    return;
-                }
-                if this.gizmo_drag {
-                    return;
-                }
-                if let Some((button, from)) = this.drag {
-                    this.drag = Some((button, e.position));
-                    this.drag_to(button, e.position - from, cx);
                 }
             }))
             .on_hover(cx.listener(|this, hovered: &bool, _, _| {
@@ -1652,6 +1652,7 @@ impl Render for ViewportView {
                 }
             }))
             .child(canvas)
+            .child(camera_drag::listener(cx))
     }
 }
 

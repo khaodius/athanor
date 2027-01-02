@@ -10,12 +10,12 @@ use athanor_render::{Animator, ModelOptions, ModelScene, ModelViewport, SceneMes
 use athanor_theme::{Theme, to_rgba_f32};
 use gpui::{
     AnyElement, App, Context, DirectXRenderer, DirectXSource, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollWheelEvent,
-    SharedDirectXFence, SharedDirectXSurface, SurfaceSource, Window, div, gpu_canvas, prelude::*,
-    px,
+    MouseButton, MouseDownEvent, Pixels, Point, ScrollWheelEvent, SharedDirectXFence,
+    SharedDirectXSurface, SurfaceSource, Window, div, gpu_canvas, prelude::*, px,
 };
 use windows::Win32::Foundation::HANDLE;
 
+use crate::ui::camera_drag::{self, CameraDrag, DragCamera};
 use crate::ui::widgets::empty_state;
 
 /// A scene for the model view, moved out of `s` (its notes stay).
@@ -41,7 +41,7 @@ pub struct Stage {
     viewport: Rc<RefCell<Option<ModelViewport>>>,
     error: Rc<RefCell<Option<String>>>,
     bounds: Rc<Cell<[f32; 4]>>,
-    drag: Option<(MouseButton, Point<Pixels>)>,
+    drag: Option<CameraDrag>,
     pub focus: FocusHandle,
     pub options: ModelOptions,
     /// A scene waiting for the viewport: the scene and whether to keep the camera.
@@ -53,6 +53,28 @@ pub struct Stage {
 /// A view with a stage.
 pub trait HasStage: 'static + Sized {
     fn stage(&mut self) -> &mut Stage;
+}
+
+impl<V: HasStage> DragCamera for V {
+    fn camera_drag(&mut self) -> &mut Option<CameraDrag> {
+        &mut self.stage().drag
+    }
+
+    fn dragged(
+        &mut self,
+        button: MouseButton,
+        d: Point<Pixels>,
+        window: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        let s = self.stage();
+        let (dx, dy) = s.norm_delta(d);
+        match button {
+            MouseButton::Left => s.with(|vp| vp.orbit(-dx * 6.0, dy * 4.0)),
+            _ => s.with(|vp| vp.pan(dx, dy)),
+        }
+        window.refresh();
+    }
 }
 
 impl Stage {
@@ -192,14 +214,13 @@ impl Stage {
         .size_full();
 
         let press = |button: MouseButton| {
-            cx.listener(move |this: &mut V, e: &MouseDownEvent, window: &mut Window, cx| {
+            cx.listener(move |this: &mut V, _: &MouseDownEvent, window: &mut Window, cx| {
                 let s = this.stage();
                 window.focus(&s.focus, cx);
-                s.drag = Some((button, e.position));
+                let bounds = s.bounds.get();
+                CameraDrag::begin(this, button, bounds, window, cx);
             })
         };
-        let release =
-            || cx.listener(|this: &mut V, _: &MouseUpEvent, _, _| this.stage().drag = None);
         let stage_error = self
             .error
             .borrow()
@@ -221,22 +242,6 @@ impl Stage {
             .on_mouse_down(MouseButton::Left, press(MouseButton::Left))
             .on_mouse_down(MouseButton::Right, press(MouseButton::Right))
             .on_mouse_down(MouseButton::Middle, press(MouseButton::Middle))
-            .on_mouse_up(MouseButton::Left, release())
-            .on_mouse_up(MouseButton::Right, release())
-            .on_mouse_up(MouseButton::Middle, release())
-            .on_mouse_up_out(MouseButton::Left, release())
-            .on_mouse_up_out(MouseButton::Right, release())
-            .on_mouse_move(cx.listener(|this: &mut V, e: &MouseMoveEvent, window, _| {
-                let s = this.stage();
-                let Some((button, from)) = s.drag else { return };
-                s.drag = Some((button, e.position));
-                let (dx, dy) = s.norm_delta(e.position - from);
-                match button {
-                    MouseButton::Left => s.with(|vp| vp.orbit(-dx * 6.0, dy * 4.0)),
-                    _ => s.with(|vp| vp.pan(dx, dy)),
-                }
-                window.refresh();
-            }))
             .on_scroll_wheel(cx.listener(|this: &mut V, e: &ScrollWheelEvent, window, _| {
                 let dy = f32::from(e.delta.pixel_delta(px(20.)).y);
                 this.stage().with(|vp| vp.zoom((-dy * 0.002).exp()));
@@ -249,6 +254,7 @@ impl Stage {
                 }
             }))
             .child(canvas)
+            .child(camera_drag::listener(cx))
             .children(overlay.map(|o| div().absolute().inset_0().bg(t.viewport).child(o)))
             .into_any_element()
     }

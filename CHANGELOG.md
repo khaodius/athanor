@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Dragging to move the camera keeps the mouse inside the view, in the world view and the model, ped
+  and vehicle viewers. The camera turns however far the drag goes, and the pointer comes back where
+  the drag began.
 - World view: the sea reaches the horizon. It stopped where the game's water files do, a few
   kilometres offshore, and the island's water stuck out past the main map's, which showed as a
   slanted cut on the horizon. Where the two files overlap the water is no longer drawn twice,

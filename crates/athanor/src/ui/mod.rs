@@ -1,3 +1,4 @@
+pub mod camera_drag;
 pub mod color_picker;
 pub mod form;
 pub mod icons;
