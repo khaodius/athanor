@@ -27,7 +27,7 @@ void cs_temporal(uint2 px : SV_DispatchThreadID) {
     }
     float4 nr = at(k0.w, px);
     float3 p = placeOf(px, d);
-    float4 was = mul(prevVP, float4(p, 1));
+    float4 was = mul(prevVP, float4(placeBefore(p), 1));
     float wz = was.w;
     float2 q = float2(px) + at(k1.x, px).xy;
     int2 b = int2(floor(q));
@@ -198,15 +198,15 @@ void cs_taa(uint2 px : SV_DispatchThreadID) {
     heapUav[k1.x][px] = float4(sanitize(outc), 1);
 }
 
-// How far each pixel of the rasterizer's scene moved, from its depth: the map stands still, so
-// the camera moved it all. k0: depth, out.
+// How far each pixel of the rasterizer's scene moved, from its depth: the camera moved the map,
+// which stands still, and what moves by itself moved besides. k0: depth, out.
 [numthreads(8, 8, 1)]
 void cs_motion(uint2 px : SV_DispatchThreadID) {
     if (any(px >= size)) return;
     float d = at(k0.x, px).r;
     float2 nd = (float2(px) + 0.5 - jitter) / size * float2(2, -2) + float2(-1, 1);
     float3 v = rayFwd.xyz + rayRight.xyz * nd.x + rayUp.xyz * nd.y;
-    float4 p = d > 0 ? float4(v * viewZ(d), 1) : float4(v, 0);
+    float4 p = d > 0 ? float4(placeBefore(v * viewZ(d)), 1) : float4(v, 0);
     float4 c1 = mul(prevVP, p);
     float2 was = c1.w > 0 ? (c1.xy / c1.w * float2(0.5, -0.5) + 0.5) * size : float2(px) + 0.5 - jitter;
     heapUav[k0.y][px] = float4(was - (float2(px) + 0.5 - jitter), 0, 0);

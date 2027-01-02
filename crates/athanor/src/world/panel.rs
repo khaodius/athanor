@@ -1425,6 +1425,27 @@ impl WorldView {
                 t,
                 cx,
             ))
+            .child(self.check(
+                "traffic",
+                "Show traffic",
+                w.traffic,
+                |w| w.traffic ^= true,
+                t,
+                cx,
+            ))
+            .children(w.traffic.then(|| {
+                self.slide(
+                    "traffic-density",
+                    w.traffic_density,
+                    (0.1, 4.0, 0.1),
+                    format!("Traffic {:.1}", w.traffic_density),
+                    |s, x| s.world.traffic_density = x,
+                    false,
+                    t,
+                    window,
+                    cx,
+                )
+            }))
             .child(
                 div()
                     .flex()

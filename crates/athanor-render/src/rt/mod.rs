@@ -15,8 +15,8 @@ mod tracer;
 
 pub use accel::{Cards, Key, MeshAccel, Range, Slot, Triangles};
 pub use tracer::{
-    BLEND, Frame, GrassBatch, Material, Record, SOLID, Status, Texture, Tracer, WATER, flags,
-    frame_jitter, list4,
+    BLEND, Frame, GrassBatch, MOST_MOVERS, Material, Record, SOLID, Status, Texture, Tracer, WATER,
+    flags, frame_jitter, list4,
 };
 
 use anyhow::{Result, anyhow};

@@ -28,6 +28,7 @@ pub mod stream;
 pub mod terrainmaps;
 pub mod texture;
 pub mod timecycle;
+pub mod traffic;
 pub mod trains;
 pub mod water;
 pub mod xml;

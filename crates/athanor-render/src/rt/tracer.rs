@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow};
 use athanor_settings::{Denoiser, Tracing};
+use athanor_world::traffic::Mover;
 use athanor_world::{Camera, Vec3};
 use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D12::*;
@@ -88,6 +89,9 @@ pub struct GrassBatch {
     pub base: f32,
     pub scale: [f32; 3],
 }
+
+/// The most things that move by themselves a frame's motion follows.
+pub const MOST_MOVERS: usize = 32;
 
 /// What a frame is traced from.
 pub struct Frame<'a> {
@@ -358,6 +362,8 @@ pub struct Tracer {
     pub status: Status,
     /// Why DLSS failed just now; the picture was scaled without it.
     pub failed: Option<String>,
+    /// What moves by itself this frame.
+    pub movers: Vec<Mover>,
 }
 
 /// A low-discrepancy point under one pixel, from its middle.
@@ -630,6 +636,7 @@ impl Tracer {
             frame_va: 0,
             status: Status::default(),
             failed: None,
+            movers: Vec::new(),
         })
     }
 
@@ -680,6 +687,16 @@ impl Tracer {
         }
     }
 
+    /// Binds what moves on its own, for a motion pass without a traced frame's tables.
+    fn bind_movers(&self, list: &ID3D12GraphicsCommandList4, staging: &mut Staging) -> Result<()> {
+        let b = bytes(&self.movers[..self.movers.len().min(MOST_MOVERS)]);
+        let (buf, off, dst) = staging.alloc(&self.device, b.len().max(16) as u64, 256)?;
+        dst[..b.len()].copy_from_slice(b);
+        // SAFETY: as in `bind`; staging memory is readable by shaders and outlives the frame.
+        unsafe { list.SetComputeRootShaderResourceView(3, buf.GetGPUVirtualAddress() + off) };
+        Ok(())
+    }
+
     fn run(&self, list: &ID3D12GraphicsCommandList4, pass: Pass, words: &[u32], size: (u32, u32)) {
         // SAFETY: as in `bind`.
         unsafe {
@@ -728,6 +745,7 @@ impl Tracer {
             cone: 2. * (cam.fov_y * 0.5).tan() / render.1 as f32,
             ..Default::default()
         };
+        c.targets[11] = self.movers.len().min(MOST_MOVERS) as u32;
         fill(&mut c);
         self.constants = c;
         let (b, off, dst) = staging.alloc(&self.device, size_of::<Constants>() as u64, 256)?;
@@ -844,8 +862,8 @@ impl Tracer {
             self.uav(t::DIFFUSE),
             self.uav(t::SPECULAR),
             self.uav(t::OVERLAY),
-            0,
-            0,
+            (f.lights[0].len() + f.lights[1].len()) as u32,
+            self.movers.len().min(MOST_MOVERS) as u32,
         ];
         let kept = self.begin(staging, f.cam, f.aspect, render, out, shift, |c| {
             c.samples = s.samples;
@@ -881,12 +899,13 @@ impl Tracer {
         // The frame's tables, into video memory: rays read them from everywhere.
         let blades: u32 = f.grass.iter().map(|g| g.count).sum();
         let count = f.instances.len() as u32 + blades;
-        let parts = [bytes(f.materials), bytes(f.records), f.lights[0], f.lights[1]];
-        let mut at = [0u64; 4];
+        let moving = bytes(&self.movers[..self.movers.len().min(MOST_MOVERS)]);
+        let parts = [bytes(f.materials), bytes(f.records), f.lights[0], f.lights[1], moving];
+        let mut at = [0u64; 5];
         let mut total = 0u64;
         for (k, p) in parts.iter().enumerate() {
-            // The lights follow their grid directly.
-            if k != 3 {
+            // The lights follow their grid directly, and what moves follows them.
+            if k < 3 {
                 total = total.next_multiple_of(256);
             }
             at[k] = total;
@@ -1164,6 +1183,7 @@ impl Tracer {
         let kept = self.begin(staging, cam, aspect, render, out, shift, |_| {})?;
         self.frame_va = constants;
         self.bind(list, heap);
+        self.bind_movers(list, staging)?;
         self.at(t::MOTION).write(list);
         self.run(list, Pass::Motion, &[depth.1, self.uav(t::MOTION)], render);
         self.at(t::MOTION).read(list);
@@ -1223,6 +1243,7 @@ impl Tracer {
         made?;
         self.frame_va = constants;
         self.bind(list, heap);
+        self.bind_movers(list, staging)?;
         self.at(t::FLOW).write(list);
         self.run(list, Pass::Motion, &[depth, self.uav(t::FLOW)], size);
         self.at(t::FLOW).read(list);

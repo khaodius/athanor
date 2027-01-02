@@ -186,6 +186,26 @@ fn parent_pairs(data: &[u8], out: &mut Vec<(u32, u32)>) {
     }
 }
 
+/// Every vehicle texture dictionary's parent, by name hash, from the `txdRelationships` of the
+/// game's `vehicles.meta` files.
+pub fn vehicle_txd_parents(fs: &GameFs) -> HashMap<u32, u32> {
+    let mut pairs = Vec::new();
+    for &f in fs.copies(joaat_lower(b"vehicles"), FileKind::Meta) {
+        if let Some(data) = fs.read(f) {
+            let at =
+                data.windows(18).position(|w| w == b"<txdRelationships>").unwrap_or(data.len());
+            parent_pairs(&data[at..], &mut pairs);
+        }
+    }
+    let mut out = HashMap::default();
+    for (child, parent) in pairs {
+        if child != parent {
+            out.entry(child).or_insert(parent);
+        }
+    }
+    out
+}
+
 fn xml_text<'a>(s: &'a str, tag: &str) -> Option<&'a str> {
     let open = format!("<{tag}>");
     let close = format!("</{tag}>");

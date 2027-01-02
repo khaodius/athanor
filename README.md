@@ -42,7 +42,7 @@ Direct3D 12. Archives are read straight from memory-mapped files and decoded on 
 - **World viewer**: the full map with the game's levels of detail, terrain blending, grass, water,
   wind, decals, lights, HDR, bloom and cascaded shadows. Time, weather and DLC level choose what
   shows, and timecycle modifiers light it. Collision, paths, nav meshes, scenarios and population
-  zones can be drawn over it.
+  zones can be drawn over it, and traffic can drive its roads.
 - **Path tracing**: an optional DXR 1.1 renderer that traces the sun, sky, lamps, reflections,
   glass and bounced light, with DLSS Super Resolution, Ray Reconstruction and frame generation up
   to 4x on the cards that have them. See [Ray tracing and DLSS](docs/RENDERING.md).

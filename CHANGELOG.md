@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- World view: traffic (Options, Show traffic). The game's own vehicles drive the map's path nodes
+  around the camera: they keep to their lanes and their distance, take turns at junctions, and have
+  their lamps on at night, when lights run along the roads further off. Both renderers draw it, and
+  DLSS, frame generation and the denoisers follow it. It is for show: nothing of it is selected or
+  saved. Off by default; `ath graphics --traffic on --traffic-density 1.5` sets it too.
+
 ## 0.1.2 - 2027-01-02
 
 - World view: a texture or model that fails to load is asked for again, where it stayed missing for

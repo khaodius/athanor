@@ -657,6 +657,14 @@ impl Rays {
         Ok(views)
     }
 
+    /// Names what moves by itself this frame, for the motion the denoisers, DLSS and frame
+    /// generation go by.
+    pub fn follow(&mut self, movers: Vec<Mover>) {
+        if let Some(t) = &mut self.tracer {
+            t.movers = movers;
+        }
+    }
+
     /// Draws what [`Self::trace`] made over the bound scene target.
     ///
     /// # Safety

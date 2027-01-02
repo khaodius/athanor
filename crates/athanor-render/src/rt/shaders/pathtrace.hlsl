@@ -299,7 +299,7 @@ void main(uint2 px : SV_DispatchThreadID) {
         albedo = front.albedo; specAlb = envBrdf(front.f0, front.rough, saturate(-dot(d, front.n)));
         sky = false;
     }
-    float4 c0 = mul(relVP, float4(p, sky ? 0 : 1)), c1 = mul(prevVP, float4(p, sky ? 0 : 1));
+    float4 c0 = mul(relVP, float4(p, sky ? 0 : 1)), c1 = mul(prevVP, sky ? float4(p, 0) : float4(placeBefore(p), 1));
     depth = sky ? 0 : c0.z / c0.w;
     float2 motion = c1.w > 0 ? pixelOf(c1) - pixelOf(c0) : 0;
 

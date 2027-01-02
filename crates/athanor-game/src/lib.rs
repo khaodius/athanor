@@ -18,5 +18,5 @@ pub use fs::{
     FileKind, FileRef, GameFs, LoadReport, OpenError, OpenOptions, is_escrowed, renamed_from,
 };
 pub use hasher::{HashMap, HashSet};
-pub use txd::TxdRelations;
+pub use txd::{TxdRelations, vehicle_txd_parents};
 pub use world::{ArchetypeInfo, WorldIndex, YmapInfo, ytyp_archetypes};

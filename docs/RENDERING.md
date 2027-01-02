@@ -32,6 +32,7 @@ The same from the command line, for the next start:
 ath graphics
 ath graphics --renderer path-traced --preset quality --dlss quality --frame-gen x2
 ath graphics --set sun_size=1.5 --set bounces=3 --set grass_shadows=off
+ath graphics --traffic on --traffic-density 1.5
 ath graphics --reset
 ```
 

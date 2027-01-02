@@ -1,5 +1,5 @@
-//! `ath graphics`: the world view's renderer, path tracer, DLSS and frame generation, shown and
-//! set in the settings file.
+//! `ath graphics`: the world view's renderer, path tracer, DLSS, frame generation and traffic,
+//! shown and set in the settings file.
 
 use std::path::PathBuf;
 
@@ -29,6 +29,12 @@ pub struct GraphicsArgs {
     /// Frames shown for each one drawn: off, x2, x3 or x4.
     #[arg(long, value_parser = parse::<FrameGen>, value_name = "FRAMES")]
     pub frame_gen: Option<FrameGen>,
+    /// Vehicles driving the world view's roads: on or off.
+    #[arg(long, value_parser = clap::builder::BoolishValueParser::new(), value_name = "ON|OFF")]
+    pub traffic: Option<bool>,
+    /// How much traffic: 1 is the usual, 0.1 to 4.
+    #[arg(long, value_name = "SHARE")]
+    pub traffic_density: Option<f32>,
     /// One ray tracing setting, by the name this command prints: bounces=4. Repeatable.
     #[arg(short, long, value_name = "NAME=VALUE")]
     pub set: Vec<String>,
@@ -81,6 +87,8 @@ fn set_one(t: &mut Table, arg: &str) -> Result<()> {
 fn change(w: &mut World, a: &GraphicsArgs) -> Result<bool> {
     if a.reset {
         (w.renderer, w.tracing, w.dlss) = Default::default();
+        let d = World::default();
+        (w.traffic, w.traffic_density) = (d.traffic, d.traffic_density);
     }
     if let Some(p) = a.preset {
         w.tracing = Tracing::preset(p);
@@ -94,6 +102,13 @@ fn change(w: &mut World, a: &GraphicsArgs) -> Result<bool> {
         w.tracing.sanitize();
     }
     w.renderer = a.renderer.unwrap_or(w.renderer);
+    w.traffic = a.traffic.unwrap_or(w.traffic);
+    if let Some(d) = a.traffic_density {
+        if !(0.1..=4.).contains(&d) {
+            bail!("the traffic is from 0.1 to 4 times the usual, not {d}");
+        }
+        w.traffic_density = d;
+    }
     w.dlss = Dlss {
         mode: a.dlss.unwrap_or(w.dlss.mode),
         model: a.model.unwrap_or(w.dlss.model),
@@ -105,7 +120,9 @@ fn change(w: &mut World, a: &GraphicsArgs) -> Result<bool> {
         || a.renderer.is_some()
         || a.dlss.is_some()
         || a.model.is_some()
-        || a.frame_gen.is_some())
+        || a.frame_gen.is_some()
+        || a.traffic.is_some()
+        || a.traffic_density.is_some())
 }
 
 /// A value as the settings file writes it, an `f32` without the digits it never had.
@@ -137,6 +154,8 @@ pub fn run(a: &GraphicsArgs, quiet: bool) -> Result<()> {
         None => Value::String("custom".into()),
     };
     top.insert("preset".into(), preset);
+    top.insert("traffic".into(), Value::Boolean(w.traffic));
+    top.insert("traffic_density".into(), Value::Float(w.traffic_density.into()));
     let parts = [("", top), ("dlss", table(&w.dlss)?), ("tracing", table(&w.tracing)?)];
     if a.json {
         let one = |t: &Table| -> Vec<String> {
@@ -181,11 +200,14 @@ mod tests {
             preset: Some(parse("Quality").unwrap()),
             dlss: Some(parse("ultra-performance").unwrap()),
             frame_gen: Some(parse("x4").unwrap()),
+            traffic: Some(true),
+            traffic_density: Some(2.),
             set: vec!["bounces=99".into(), "sun-size=2".into(), "grass=off".into()],
             ..Default::default()
         };
         assert!(change(&mut w, &a).unwrap());
         assert_eq!((w.renderer, w.dlss.mode), (Renderer::PathTraced, DlssMode::UltraPerformance));
+        assert_eq!((w.traffic, w.traffic_density), (true, 2.));
         assert_eq!((w.dlss.frame_gen, w.dlss.model), (FrameGen::X4, DlssModel::Auto));
         let want = Tracing {
             bounces: 8,
@@ -198,6 +220,8 @@ mod tests {
             let a = GraphicsArgs { set: vec![bad.into()], ..Default::default() };
             assert!(change(&mut w, &a).is_err(), "{bad}");
         }
+        let a = GraphicsArgs { traffic_density: Some(f32::NAN), ..Default::default() };
+        assert!(change(&mut w, &a).is_err());
         assert_eq!(w.tracing, want);
         assert!(parse::<DlssMode>("fast").is_err());
         change(&mut w, &GraphicsArgs { reset: true, ..Default::default() }).unwrap();

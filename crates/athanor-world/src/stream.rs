@@ -667,6 +667,8 @@ pub struct Streamer {
     /// Load the water quads (once) and the path nodes around the camera.
     pub want_water: bool,
     pub want_paths: bool,
+    /// How many cells around the camera's path nodes are loaded for.
+    pub paths_reach: i32,
     pub water: Option<std::sync::Arc<crate::water::Water>>,
     /// Counts edits to `water`, so what is drawn from it is made again.
     pub water_version: u32,
@@ -706,6 +708,8 @@ pub struct Streamer {
     pub want_collision: bool,
     pub collision_range: f32,
     pub collision_layers: [bool; 4],
+    /// Read the collision files' boxes without waiting for loading to calm.
+    pub want_bounds: bool,
     /// Every exterior collision file's box, once read from the game's cache.
     pub bounds: Option<std::sync::Arc<Vec<athanor_formats::cachedat::BoundsItem>>>,
     bounds_requested: bool,
@@ -853,6 +857,7 @@ impl Streamer {
             filter: Filter::default(),
             want_water: false,
             want_paths: false,
+            paths_reach: 1,
             water: None,
             water_requested: false,
             water_version: 0,
@@ -879,6 +884,7 @@ impl Streamer {
             archetype_extensions: HashMap::default(),
             ytyps_requested: Default::default(),
             want_collision: false,
+            want_bounds: false,
             collision_range: 300.,
             collision_layers: [true; 4],
             bounds: None,
@@ -1299,14 +1305,9 @@ impl Streamer {
         if self.want_paths
             && let Some(c) = path_area(p.x, p.y)
         {
-            let (cx, cy) = ((c % 32) as i32, (c / 32) as i32);
-            for dy in -1..=1 {
-                for dx in -1..=1 {
-                    let (x, y) = (cx + dx, cy + dy);
-                    if !(0..32).contains(&x) || !(0..32).contains(&y) {
-                        continue;
-                    }
-                    let a = (y * 32 + x) as u16;
+            // The nearest first: each round asks again for what the one inside it has.
+            for r in 1..=self.paths_reach {
+                for a in crate::traffic::neighbours(c, r) {
                     if self.paths.contains_key(&a) || !self.can_spawn() {
                         continue;
                     }
@@ -1352,7 +1353,8 @@ impl Streamer {
         }
         // The collision boxes ahead of need once loading has calmed: picking and adding a prop
         // ask for them, and read there they held a frame for a tenth of a second.
-        if !self.bounds_requested && self.frame > 600 && self.in_flight == 0 {
+        let calm = self.frame > 600 && self.in_flight == 0;
+        if !self.bounds_requested && (calm || self.want_bounds && self.can_spawn()) {
             self.bounds_requested = true;
             self.spawn(|a| Loaded::BoundsIndex(crate::collision::bounds_index(&a.fs, &a.world)));
         }

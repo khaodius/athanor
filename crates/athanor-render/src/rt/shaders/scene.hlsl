@@ -49,7 +49,9 @@ cbuffer Rt : register(b2) {
     uint3 waterTex; uint blades;
     uint uColour, uDepth, uMotion, uNormal;
     uint uAlbedo, uSpecAlbedo, uSpecHit, uDiffuse;
-    uint uSpecular, uOverlay, rtPad0, rtPad1;
+    uint uSpecular, uOverlay;
+    // Where in `lightData` what moves by itself is, and how many.
+    uint moversAt, movers;
 };
 static const uint R_COMPOSED = 1, R_SKY = 2, R_REFLECT = 4, R_GRASS_SHADOWS = 8;
 static const uint R_TRANSPARENT_REFLECT = 16, R_NOISE_STILL = 32;
@@ -65,6 +67,21 @@ SamplerState smp : register(s0);
 SamplerState clampLin : register(s1);
 // Wrapping and trilinear, for textures read at a mip the ray cone picks.
 SamplerState tri : register(s2);
+
+// Where a point was the frame before, both from the camera as it is now: what stands still
+// stayed, and what moves by itself carried along the points inside its box.
+float3 placeBefore(float3 p) {
+    for (uint i = 0; i < movers; i++) {
+        uint o = moversAt + i * 96;
+        float4 q = float4(p, 1);
+        float3 b = float3(dot(asfloat(lightData.Load4(o)), q), dot(asfloat(lightData.Load4(o + 16)), q),
+            dot(asfloat(lightData.Load4(o + 32)), q));
+        if (all(abs(b) <= 1))
+            return float3(dot(asfloat(lightData.Load4(o + 48)), q), dot(asfloat(lightData.Load4(o + 64)), q),
+                dot(asfloat(lightData.Load4(o + 80)), q));
+    }
+    return p;
+}
 
 static const float PI = 3.14159265;
 static const uint NO_TEX = 0xFFFFFFFF;

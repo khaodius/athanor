@@ -886,6 +886,8 @@ impl Viewport {
         o.env.water = w.water_quads;
         o.env.grass = w.grass;
         o.env.car_generators = w.car_generators;
+        o.env.traffic = w.traffic;
+        o.env.traffic_density = w.traffic_density;
         o.env.hd_lights = w.hd_lights;
         o.env.detail_distance = w.detail_distance;
         o.env.anisotropic = w.anisotropic;

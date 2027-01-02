@@ -12,6 +12,7 @@ use athanor_world::math::Vec3;
 use athanor_world::mesh::{Blend, Mesh, Part, TerrainBlend, TexRef, VERTEX_SIZE, Water};
 use athanor_world::reduce::Level;
 use athanor_world::texture::TextureData;
+use athanor_world::traffic::{self, Mover, Traffic};
 use athanor_world::{
     Assets, Camera, DrawItem, EntityRef, Gizmo, GizmoMode, ItemKind, ItemRef, Lighting, LineVertex,
     Loaded, MapItem, ModelData, Project, StreamStats, Streamer, Timecycle, gizmo,
@@ -760,6 +761,21 @@ pub(crate) struct GpuLight {
 }
 
 const _: () = assert!(std::mem::size_of::<GpuLight>() == 80);
+
+/// The beam of a vehicle's headlights, both as one.
+const HEADLIGHT: GpuLight = GpuLight {
+    position: [0.; 3],
+    falloff: 26.,
+    colour: [13., 11.5, 9.],
+    falloff_exponent: 8.,
+    direction: [0., 1., 0.],
+    kind: athanor_world::lights::LightKind::Spot as u32,
+    cone_inner: 0.2,
+    cone_outer: 0.7,
+    extent: 0.,
+    flags: 2,
+    plane: [0.; 4],
+};
 
 /// The light grid's cells around the camera, and their size in metres; the shader has the same.
 const GRID: [i32; 3] = [32, 32, 8];
@@ -1847,6 +1863,8 @@ pub struct WorldRenderer {
     /// The water edit count `water_mesh` was made at, and whether with the island's water.
     water_built: (u32, bool),
     sprites: Vec<LineVertex>,
+    /// The vehicles on the roads, while they are shown.
+    traffic: Option<Traffic>,
     tris: Vec<LineVertex>,
     /// CodeWalker's selection mode index; 0 picks entities.
     pub selection_mode: u8,
@@ -2106,6 +2124,9 @@ pub struct Environment {
     pub grass: bool,
     /// Vehicles at car generators.
     pub car_generators: bool,
+    /// Vehicles driving the roads, and how many, as a share of the usual.
+    pub traffic: bool,
+    pub traffic_density: f32,
     /// The drawables' own lights.
     pub hd_lights: bool,
     /// Scales grass, car generator and light distances, as CodeWalker's detail distance.
@@ -2149,6 +2170,8 @@ impl Default for Environment {
             lod_lights: true,
             grass: true,
             car_generators: false,
+            traffic: false,
+            traffic_density: 1.,
             hd_lights: true,
             detail_distance: 1.,
             anisotropic: true,
@@ -2183,6 +2206,11 @@ const CASCADE_SIZE: u32 = SHADOW_SIZE / 2;
 const CASCADE_FRAMES: [u64; 4] = [2, 3, 5, 8];
 /// The near cascades are drawn this often with nothing changed too, for trees in the wind.
 const SWAYING: usize = 2;
+
+/// The cascades vehicles on the roads are drawn into, every frame one moves in them.
+const DRIVEN: usize = 2;
+/// Cells of path nodes around the camera the traffic's lights run along at night.
+const NIGHT_PATHS: i32 = 4;
 
 /// A shadow cascade as it was last drawn, to tell whether the map still holds.
 #[derive(Debug, Clone, Copy)]
@@ -2241,9 +2269,13 @@ impl Cascade {
 }
 
 /// A mark of what casts shadows, the same for the same items in any order.
+/// Traffic moves every frame, and has its own say in what is drawn again.
 fn scene_mark(items: &[DrawItem], arrivals: u64) -> u64 {
     use rayon::prelude::*;
     let of = |it: &DrawItem| {
+        if traffic::owns(it.entity) {
+            return 0;
+        }
         let mut h = it.archetype as u64 | (it.casts_shadow as u64) << 32;
         for v in it.transform.0[..3].as_flattened().as_chunks::<2>().0 {
             let w = v[0].to_bits() as u64 | (v[1].to_bits() as u64) << 32;
@@ -2629,6 +2661,7 @@ impl WorldRenderer {
             water_mesh: None,
             water_built: (0, false),
             sprites: Vec::new(),
+            traffic: None,
             tris: Vec::new(),
             selection_mode: 0,
             last_pick: None,
@@ -3440,7 +3473,14 @@ impl WorldRenderer {
             let veh = gizmo::rgba(0, 220, 0, 255);
             let ped = gizmo::rgba(255, 0, 255, 255);
             let up = 0.5;
-            for d in self.streamer.paths.values().flatten() {
+            // The traffic loads more of them than are useful to see.
+            let here = athanor_world::stream::path_area(cam.position.x, cam.position.y);
+            let shown: Vec<u16> =
+                here.into_iter().flat_map(|a| traffic::neighbours(a, 1)).collect();
+            let shown = |a: &u16| !self.env.traffic || shown.contains(a);
+            for d in
+                self.streamer.paths.iter().filter(|(a, _)| shown(a)).filter_map(|x| x.1.as_ref())
+            {
                 for n in &d.nodes {
                     let a = n.position;
                     for l in d.links_of(n) {
@@ -3723,6 +3763,13 @@ impl WorldRenderer {
                     },
                 ));
             }
+        }
+        if let Some(t) = self.traffic.as_ref().filter(|_| traffic::lamps_on(hour)) {
+            out.extend(t.lamps(cam, range + HEADLIGHT.falloff).map(|l| {
+                let d = (l.position - cam).length() - HEADLIGHT.falloff;
+                let (position, direction) = (l.position.to_array(), l.direction.to_array());
+                (d, GpuLight { position, direction, ..HEADLIGHT })
+            }));
         }
         out.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
         // The nearest `most` within `range`, fading towards both limits.
@@ -6135,6 +6182,36 @@ impl WorldRenderer {
         self.prepared = Some((*cam, aspect, items, t.elapsed().as_secs_f32() * 1000., g));
     }
 
+    /// Moves the traffic on and adds it to the frame's items.
+    fn drive(&mut self, cam: &Camera, aspect: f32, dt: f32, items: &mut Vec<DrawItem>) {
+        if !self.env.traffic || cam.projection != athanor_world::Projection::Perspective {
+            self.traffic = None;
+            return;
+        }
+        let tracing = self.rays.may_trace(&self.env);
+        // The average of a still picture needs one.
+        let still = tracing && self.env.tracing.denoiser == Denoiser::Accumulate;
+        // What is just out of sight still casts its shadow into view, and shows in reflections.
+        let reach = if tracing { self.env.tracing.range } else { 40. };
+        let frustum = cam.frustum(aspect).with_reach(cam.position, reach);
+        let t = self.traffic.get_or_insert_with(|| Traffic::new(&self.streamer.assets));
+        t.update(&traffic::View {
+            camera: cam.position,
+            frustum: &cam.frustum(aspect),
+            dt: if still { 0. } else { dt },
+            hour: self.env.hour,
+            density: self.env.traffic_density,
+            areas: &self.streamer.paths,
+            bounds: self.streamer.bounds.as_ref(),
+        });
+        let from = items.len();
+        t.items(cam.position, &frustum, items);
+        if items.len() > from {
+            // One sorted run and a short tail: a merge.
+            items.sort_by_key(draw_order);
+        }
+    }
+
     /// Adds what the last walk left out to the stream log's sums.
     fn count_walk(&mut self) {
         let st = &self.streamer.stats;
@@ -6170,7 +6247,12 @@ impl WorldRenderer {
                 mode,
                 Some(ItemKind::WaterQuad | ItemKind::WaterCalming | ItemKind::WaterWave)
             );
-        self.streamer.want_paths = self.helpers.paths || mode == Some(ItemKind::Path);
+        let traffic = self.env.traffic;
+        self.streamer.want_paths = traffic || self.helpers.paths || mode == Some(ItemKind::Path);
+        // At night the traffic's lights show from afar.
+        let far = traffic && traffic::lamps_on(self.env.hour);
+        self.streamer.paths_reach = if far { NIGHT_PATHS } else { 1 };
+        self.streamer.want_bounds = traffic;
         self.streamer.want_trains = self.helpers.trains || mode == Some(ItemKind::TrainTrack);
         self.streamer.want_popzones = self.helpers.pop_zones;
         self.streamer.want_heightmaps = self.helpers.heightmaps;
@@ -6257,11 +6339,13 @@ impl WorldRenderer {
     ) -> Result<u32> {
         self.frame += 1;
         let now = std::time::Instant::now();
+        let mut elapsed = 0.;
         if let Some(last) = self.last_record.replace(now) {
             // Pauses (a minimised window) are left out of the average.
             let gap = (now - last).as_secs_f32();
             self.slog.worst_ms = self.slog.worst_ms.max(gap * 1000.);
             let dt = gap.min(0.25);
+            elapsed = gap;
             self.frame_secs += (dt - self.frame_secs) * 0.05;
         }
         let parity = (self.frame % 2) as usize;
@@ -6489,6 +6573,8 @@ impl WorldRenderer {
             }
         }
 
+        self.drive(cam, aspect, elapsed, &mut items);
+
         if let Some(rx) = &self.timecycle_rx
             && let Ok((tc, hats)) = rx.try_recv()
         {
@@ -6558,6 +6644,9 @@ impl WorldRenderer {
             .clamp(0.25, 2.);
         // Out of the way of the borrows below until the frame is recorded.
         let rays = lent.insert(std::mem::take(&mut self.rays));
+        rays.follow(self.traffic.as_ref().map_or_else(Vec::new, |t| {
+            t.movers(cam.position, &cam.frustum(aspect), 200., crate::rt::MOST_MOVERS)
+        }));
         let plan = rays.plan(
             list,
             &self.env,
@@ -6590,7 +6679,12 @@ impl WorldRenderer {
         {
             let state: [Redraw; CASCADES.len()] = std::array::from_fn(|k| {
                 let centre = cascade_centre(cam, CASCADES[k]);
-                self.cascades[k].redraw(k, self.frame, centre, to_light, scene)
+                let moving = self.traffic.as_ref().filter(|_| k < DRIVEN);
+                let state = self.cascades[k].redraw(k, self.frame, centre, to_light, scene);
+                if moving.is_some_and(|t| t.moves_near(centre, CASCADES[k])) {
+                    return Redraw::Now;
+                }
+                state
             });
             let due = (0..CASCADES.len())
                 .filter_map(|k| match state[k] {
@@ -6785,7 +6879,9 @@ impl WorldRenderer {
                 let texel = 2. * radius / CASCADE_SIZE as f32;
                 let smallest = 3. * texel;
                 let casts = |it: &DrawItem| {
-                    if it.radius < smallest || !it.casts_shadow {
+                    // Kept for many frames, the far ones would hold where vehicles were.
+                    let gone = k >= DRIVEN && traffic::owns(it.entity);
+                    if it.radius < smallest || !it.casts_shadow || gone {
                         return false;
                     }
                     let t = &it.transform.0;
@@ -6971,7 +7067,9 @@ impl WorldRenderer {
                 // SAFETY: the grids and `GpuLight` are plain words and floats.
                 let lit: [&[u8]; 2] = unsafe { [plain(&self.lamp_grids), plain(&lamps)] };
                 let mark = if self.env.tracing.denoiser == Denoiser::Accumulate {
-                    still_mark(&fc, &self.env.tracing, selected, scene_mark(&items, self.arrivals))
+                    let moved = self.traffic.as_ref().map_or(0, |t| t.stands() as u64);
+                    let scene = scene_mark(&items, self.arrivals) ^ moved << 32;
+                    still_mark(&fc, &self.env.tracing, selected, scene)
                 } else {
                     0
                 };
@@ -7703,6 +7801,9 @@ impl WorldRenderer {
         self.sprites.clear();
         if self.env.lod_lights && (self.env.hour < 6. || self.env.hour > 20.) {
             self.streamer.distant_lights(&mut self.sprites);
+        }
+        if let Some(t) = self.traffic.as_ref().filter(|_| traffic::lamps_on(self.env.hour)) {
+            t.glows(cam.position, self.env.traffic_density, self.env.hour, &mut self.sprites);
         }
         self.draw_lines(device, list, 2)?;
 

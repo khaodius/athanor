@@ -275,6 +275,9 @@ pub struct World {
     pub entities: bool,
     pub grass: bool,
     pub car_generators: bool,
+    /// Vehicles driving the map's roads, and how many: 1 is the usual traffic, 0.1 to 4.
+    pub traffic: bool,
+    pub traffic_density: f32,
     pub timed_entities: bool,
     pub timed_entities_always: bool,
     pub interiors: bool,
@@ -424,6 +427,8 @@ impl Default for World {
             entities: true,
             grass: true,
             car_generators: false,
+            traffic: false,
+            traffic_density: 1.0,
             timed_entities: true,
             timed_entities_always: false,
             interiors: true,
@@ -582,6 +587,7 @@ impl World {
         self.prop_tile = self.prop_tile.min(2);
         self.lod_distance = finite_or(self.lod_distance, 1.0).clamp(0.1, 10.0);
         self.detail_distance = finite_or(self.detail_distance, 1.0).clamp(0.1, 10.0);
+        self.traffic_density = finite_or(self.traffic_density, 1.0).clamp(0.1, 4.0);
         self.render_scale = finite_or(self.render_scale, 1.0).clamp(0.25, 2.0);
         self.tracing.sanitize();
         self.map_detail = finite_or(self.map_detail, 1.0).clamp(0.1, 10.0);

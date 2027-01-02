@@ -40,6 +40,9 @@ pub struct Assets {
     pub ram: Arc<crate::ramcache::RamCache>,
     /// Clip dictionaries' texture coordinate clips, by dictionary, read once each.
     pub uv_clips: Arc<std::sync::Mutex<athanor_game::HashMap<u32, UvClips>>>,
+    /// The parents `vehicles.meta` gives vehicles' texture dictionaries, read when traffic first
+    /// loads one.
+    pub vehicle_txds: Arc<std::sync::OnceLock<athanor_game::HashMap<u32, u32>>>,
 }
 
 /// A clip dictionary's texture coordinate clips, by clip hash, sorted.
@@ -501,6 +504,7 @@ impl Assets {
             project_ymaps: Default::default(),
             ram: Default::default(),
             uv_clips: Default::default(),
+            vehicle_txds: Default::default(),
         }
     }
 
@@ -700,6 +704,9 @@ impl Assets {
 
     /// An archetype's model, converted: every LOD with `all`, else the highest there is.
     pub fn load_model(&self, archetype: u32, all: bool) -> Option<ModelData> {
+        if let Some(m) = crate::traffic::load_model(self, archetype) {
+            return m;
+        }
         // Vehicles have no archetype: their fragment and texture dictionary share the model's
         // name.
         let a = match self.world.archetype(archetype) {
