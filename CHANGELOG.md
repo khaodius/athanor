@@ -11,6 +11,7 @@
   and with Cayo Perico off the sea closes over the hole its land left.
 - World view: the map no longer flickers when the camera moves high above it. Single frames drew
   a piece of the clouds in front of everything.
+- World view: with Cayo Perico off, its lamps no longer hang over the sea at night.
 
 ## 0.1.0 - 2027-01-01
 

@@ -569,12 +569,13 @@ pub struct Filter {
 }
 
 /// Which island a map file belongs to, by its name: 1 North Yankton (`prologue*`, `plg_*`),
-/// 2 Cayo Perico (`h4_*`, `mph4_*`), 0 neither.
+/// 2 Cayo Perico (`h4_*`, `mph4_*`, and its lamps seen from afar, `island_distantlights` and
+/// `island_lodlights`), 0 neither.
 fn island_of(name: &str) -> u8 {
     let n = name.to_ascii_lowercase();
     if n.starts_with("prologue") || n.starts_with("plg_") || n.starts_with("prol_") {
         1
-    } else if n.starts_with("h4_") || n.starts_with("mph4_") {
+    } else if n.starts_with("h4_") || n.starts_with("mph4_") || n.starts_with("island_") {
         2
     } else {
         0
