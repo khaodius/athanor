@@ -340,10 +340,16 @@ impl Frustum {
     #[inline]
     pub fn sphere(&self, c: Vec3, r: f32) -> bool {
         self.planes.iter().all(|p| p[0] * c.x + p[1] * c.y + p[2] * c.z + p[3] >= -r)
-            || self.reach.is_some_and(|(p, range)| {
-                let d = c - p;
-                d.dot(d) <= (range + r) * (range + r)
-            })
+            || self.reaches(c, r)
+    }
+
+    /// Whether a sphere is in only or also for lying within reach of the point.
+    #[inline]
+    pub fn reaches(&self, c: Vec3, r: f32) -> bool {
+        self.reach.is_some_and(|(p, range)| {
+            let d = c - p;
+            d.dot(d) <= (range + r) * (range + r)
+        })
     }
 }
 

@@ -18,6 +18,7 @@ fn shaders_are_compiled_from_their_source() {
     use sha1::{Digest, Sha1};
     let src = [
         include_str!("../shaders/frame.hlsl"),
+        include_str!("../shaders/storm.hlsl"),
         include_str!("shaders/scene.hlsl"),
         include_str!("shaders/light.hlsl"),
         include_str!("shaders/pathtrace.hlsl"),
@@ -154,23 +155,28 @@ pub(crate) fn half(h: u16) -> f32 {
 
 /// A scene target to draw on and read back.
 pub(crate) struct Canvas {
-    target: ID3D12Resource,
-    _depth: ID3D12Resource,
+    pub size: u32,
+    pub target: ID3D12Resource,
+    pub depth: ID3D12Resource,
     back: ID3D12Resource,
     _heaps: [ID3D12DescriptorHeap; 2],
-    rtv: D3D12_CPU_DESCRIPTOR_HANDLE,
-    dsv: D3D12_CPU_DESCRIPTOR_HANDLE,
+    pub rtv: D3D12_CPU_DESCRIPTOR_HANDLE,
+    pub dsv: D3D12_CPU_DESCRIPTOR_HANDLE,
 }
 
 impl Canvas {
     pub fn new(b: &Bench) -> Self {
+        Self::sized(b, SIZE)
+    }
+
+    pub fn sized(b: &Bench, size: u32) -> Self {
         let target = committed(
             &b.device,
             D3D12_HEAP_TYPE_DEFAULT,
             &D3D12_RESOURCE_DESC {
                 Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-                Width: SIZE as u64,
-                Height: SIZE,
+                Width: size as u64,
+                Height: size,
                 Format: HDR_FORMAT,
                 Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
                 Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
@@ -180,8 +186,8 @@ impl Canvas {
         )
         .unwrap();
         let depth =
-            crate::device::depth_buffer(&b.device, SIZE, SIZE, DXGI_FORMAT_D32_FLOAT).unwrap();
-        let back = readback(&b.device, (SIZE * SIZE * 8) as u64).unwrap();
+            crate::device::depth_buffer(&b.device, size, size, DXGI_FORMAT_D32_FLOAT).unwrap();
+        let back = readback(&b.device, (size * size * 8) as u64).unwrap();
         let heap = |kind| crate::device::descriptor_heap(&b.device, kind, 1).unwrap();
         let (rh, rtv, _) = heap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
         let (dh, dsv, _) = heap(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
@@ -192,22 +198,23 @@ impl Canvas {
             b.device.CreateRenderTargetView(&target, None, rtv);
             b.device.CreateDepthStencilView(&depth, None, dsv);
         }
-        Self { target, _depth: depth, back, _heaps: [rh, dh], rtv, dsv }
+        Self { size, target, depth, back, _heaps: [rh, dh], rtv, dsv }
     }
 
     pub fn bind(&self, b: &Bench) {
+        let size = self.size;
         // SAFETY: the targets are live and in their states.
         unsafe {
             b.list.OMSetRenderTargets(1, Some(&self.rtv), false, Some(&self.dsv));
             b.list.RSSetViewports(&[D3D12_VIEWPORT {
-                Width: SIZE as f32,
-                Height: SIZE as f32,
+                Width: size as f32,
+                Height: size as f32,
                 MaxDepth: 1.,
                 ..Default::default()
             }]);
             b.list.RSSetScissorRects(&[RECT {
-                right: SIZE as i32,
-                bottom: SIZE as i32,
+                right: size as i32,
+                bottom: size as i32,
                 ..Default::default()
             }]);
         }
@@ -215,6 +222,7 @@ impl Canvas {
 
     /// The picture, written to the folder `ATHANOR_TEST_PICTURES` names, if any.
     pub fn read(self, b: &mut Bench, name: &str) -> Vec<[f32; 4]> {
+        let size = self.size;
         let (rt, src) = (D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
         transition_now(&list4(&b.list).unwrap(), &self.target, rt, src);
         let mut foot = D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default();
@@ -241,11 +249,11 @@ impl Canvas {
         // SAFETY: the copy is done; the buffer holds that many texels.
         let texels = unsafe {
             self.back.Map(0, None, Some(&mut p)).unwrap();
-            std::slice::from_raw_parts(p.cast::<[u16; 4]>(), (SIZE * SIZE) as usize)
+            std::slice::from_raw_parts(p.cast::<[u16; 4]>(), (size * size) as usize)
         };
         let out: Vec<[f32; 4]> = texels.iter().map(|t| t.map(half)).collect();
         if let Some(dir) = std::env::var_os("ATHANOR_TEST_PICTURES") {
-            let mut ppm = format!("P6 {SIZE} {SIZE} 255\n").into_bytes();
+            let mut ppm = format!("P6 {size} {size} 255\n").into_bytes();
             ppm.extend(
                 out.iter().flat_map(|c| {
                     [0, 1, 2].map(|k| (c[k].clamp(0., 1.).powf(1. / 2.2) * 255.) as u8)

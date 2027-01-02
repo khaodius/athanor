@@ -64,8 +64,10 @@ void cs_temporal(uint2 px : SV_DispatchThreadID) {
     m1 /= wide; m2 /= wide;
     float3 sg = sqrt(max(m2 - m1 * m1, 0)) * lerp(1.0, 2.5, saturate(nr.w * 2));
     if (len > 0) hs.rgb = fromYcc(clamp(toYcc(hs.rgb), m1 - sg, m1 + sg));
-    len = min(len + 1, histLen);
-    float slen = min(len, lerp(4.0, histLen, saturate(nr.w * 2.5)));
+    // Lightning would leave its light behind for as long as the history goes back.
+    float most = stormFlash.b > 0.02 ? min(histLen, 3.0) : histLen;
+    len = min(len + 1, most);
+    float slen = min(len, lerp(min(4.0, most), most, saturate(nr.w * 2.5)));
     float ld = lum(diff.rgb);
     float2 mo = lerp(hm.xy, float2(ld, ld * ld), 1.0 / len);
     heapUav[k2.z][px] = lerp(hd, diff, 1.0 / len);

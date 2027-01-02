@@ -2,6 +2,7 @@
 // triangle back into a surface. Positions are relative to the camera, which keeps the map's
 // far corners as precise as its middle; `cam.xyz` is added where a shader needs the world's.
 #include "../../shaders/frame.hlsl"
+#include "../../shaders/storm.hlsl"
 
 // One part of a drawn mesh, resolved for this frame: the words of the rasterizer's draw
 // constants plus where its triangles are.
@@ -172,13 +173,12 @@ bool trace(float3 o, float3 d, float tmax, uint mask, out Hit h) {
     return true;
 }
 
-// Whether nothing solid stands between a point and a light.
-bool visible(float3 o, float3 d, float tmax) {
+// Whether nothing of a kind stands in a ray's way.
+bool unhindered(float3 o, float3 d, float tmax, uint mask) {
     RayDesc r;
     r.Origin = o; r.Direction = d; r.TMin = 0; r.TMax = tmax;
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-    q.TraceRayInline(scene, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH,
-        (rtFlags & R_GRASS_SHADOWS) ? (M_SOLID | M_GRASS) : M_SOLID, r);
+    q.TraceRayInline(scene, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, mask, r);
     while (q.Proceed()) {
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE
             && alphaPasses(mats[q.CandidateInstanceID() + q.CandidateGeometryIndex()],
@@ -187,6 +187,10 @@ bool visible(float3 o, float3 d, float tmax) {
             q.CommitNonOpaqueTriangleHit();
     }
     return q.CommittedStatus() == COMMITTED_NOTHING;
+}
+// Whether nothing solid stands between a point and a light.
+bool visible(float3 o, float3 d, float tmax) {
+    return unhindered(o, d, tmax, (rtFlags & R_GRASS_SHADOWS) ? (M_SOLID | M_GRASS) : M_SOLID);
 }
 
 // A ray origin clear of the surface it leaves, however far from the camera (Wächter and
@@ -404,4 +408,24 @@ Surf surface(Hit h, float3 o, float3 d, bool primary, float width) {
     s.c = c;
     s.uv = uv;
     return s;
+}
+
+// What the weather makes of a surface, `pix` a pixel's width on it. A ray up the way the rain
+// falls says whether any reaches it; what only a bounced ray sees is taken to lie open.
+void weather(inout Surf s, float pix, bool primary) {
+    if (storm.z + storm.w <= 0 || s.inside || (s.flags & (F_WATER | F_EMISSIVE))) return;
+    float3 wp = s.p + cam.xyz;
+    // The normal's side that faces up, for the thin things seen from below.
+    Weathered w = weathered(wp, s.ng, s.n, 1.0);
+    if (max(w.film, max(w.puddle, w.snow)) <= 0) return;
+    if (primary && !unhindered(leave(s.p, s.ng), -rainDir.xyz, 200.0, M_SOLID)) return;
+    bool soft = (s.flags & (F_GRASS | F_CARDS)) != 0;
+    if (soft) { w.puddle = 0; w.film *= 0.5; w.snow *= 0.6; }
+    s.albedo = weatheredColour(s.albedo, w);
+    if (soft) return;
+    s.n = weatheredNormal(s.n, s.ng, w, wp, pix);
+    s.rough = lerp(lerp(s.rough, min(s.rough, 0.22), w.film), 0.05, w.puddle);
+    s.f0 = lerp(s.f0, max(s.f0, 0.025 * reflectK), max(w.film, w.puddle));
+    s.rough = lerp(s.rough, 0.9, w.snow);
+    s.f0 = lerp(s.f0, 0.02 * reflectK, w.snow);
 }

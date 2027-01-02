@@ -2308,6 +2308,56 @@ impl WorldView {
                 ),
                 t,
             ))
+            .child(self.check(
+                "weather-effects",
+                "Rain, snow and lightning",
+                w.weather_effects.on,
+                |w| w.weather_effects.on ^= true,
+                t,
+                cx,
+            ))
+            .children(w.weather_effects.on.then(|| {
+                let fx = w.weather_effects;
+                div()
+                    .flex()
+                    .flex_col()
+                    .pl(px(16.))
+                    .child(self.slide(
+                        "weather-amount",
+                        fx.amount,
+                        (0.0, 2.0, 0.05),
+                        format!("Rain and snow {:.2}", fx.amount),
+                        |s, x| s.world.weather_effects.amount = x,
+                        false,
+                        t,
+                        window,
+                        cx,
+                    ))
+                    .child(self.check(
+                        "wet-ground",
+                        "Wet ground and puddles",
+                        fx.wet_ground,
+                        |w| w.weather_effects.wet_ground ^= true,
+                        t,
+                        cx,
+                    ))
+                    .child(self.check(
+                        "snow-cover",
+                        "Snow on the ground",
+                        fx.snow_cover,
+                        |w| w.weather_effects.snow_cover ^= true,
+                        t,
+                        cx,
+                    ))
+                    .child(self.check(
+                        "lightning",
+                        "Lightning",
+                        fx.lightning,
+                        |w| w.weather_effects.lightning ^= true,
+                        t,
+                        cx,
+                    ))
+            }))
             .child(labelled(
                 "Region",
                 self.choice(

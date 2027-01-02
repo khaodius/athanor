@@ -3636,7 +3636,9 @@ impl Walk<'_> {
     /// Whether an entity in view is behind the occluders; its archetype is noted if so.
     #[inline]
     fn hidden(&mut self, c: Vec3, r: f32, archetype: u32) -> bool {
-        let h = self.occ.is_some_and(|o| o.hidden(c, r, self.occ_margin));
+        // What is kept around the camera whatever the view stands in the rain's way, seen or not.
+        let h = self.occ.is_some_and(|o| o.hidden(c, r, self.occ_margin))
+            && !self.frustum.reaches(c, r);
         if h {
             self.occluded.push(archetype);
             // Loaded ahead like what is out of view, so stepping out from behind the

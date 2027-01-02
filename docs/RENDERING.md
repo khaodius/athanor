@@ -21,6 +21,13 @@ is NVIDIA's Ray Reconstruction where it runs and the built-in one elsewhere.
 lit** how many at once, from 128 to 65,536, nearest first. A lamp lights only while it is drawn, so
 for far streets raise the LOD distance too.
 
+**Rain, snow and lightning** come with the weathers whose `weather.xml` entry has them, such as
+THUNDER and BLIZZARD. Drops and flakes fall with the weather's wind and stop at roofs, rain wets
+the ground and gathers in puddles, snow lies on what faces up, and thunderstorms flash and show
+bolts. Both renderers have all of it. Path traced, puddles and wet roads reflect the map itself
+and lightning casts shadows. Reference averages still pictures, so it leaves lightning out. The
+controls are in the Options tab, under Weather.
+
 DLSS works with both renderers: Super Resolution from Quality to Ultra Performance, or DLAA at
 native resolution. Frame generation shows two to four frames for each one drawn, as far as the
 card allows. It adds a drawn frame of delay; the view already follows the mouse between drawn
@@ -32,6 +39,7 @@ The same from the command line, for the next start:
 ath graphics
 ath graphics --renderer path-traced --preset quality --dlss quality --frame-gen x2
 ath graphics --set sun_size=1.5 --set bounces=3 --set grass_shadows=off
+ath graphics --weather amount=1.5 --weather lightning=off
 ath graphics --traffic on --traffic-density 1.5
 ath graphics --reset
 ```

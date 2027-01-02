@@ -883,6 +883,7 @@ impl Viewport {
         o.env.artificial_ambient = w.artificial_ambient;
         o.env.skydome = w.skydome;
         o.env.fog = w.fog;
+        o.env.weather_effects = w.weather_effects;
         o.env.water = w.water_quads;
         o.env.grass = w.grass;
         o.env.car_generators = w.car_generators;

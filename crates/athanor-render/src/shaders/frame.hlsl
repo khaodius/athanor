@@ -54,6 +54,18 @@ cbuffer Frame : register(b1) {
     float4 cloudLight;
     float4 intUp;
     float4 intDown;
+    // The weather: x rain, y snow falling, z how wet the ground is, w the snow lying on it.
+    float4 storm;
+    // rgb what a lightning flash lights the map with this moment, w the weather's clock.
+    float4 stormFlash;
+    // xyz towards the lightning, w how bright the clouds around it are.
+    float4 boltDir;
+    // xyz the way the rain falls.
+    float4 rainDir;
+    // The map from above: what stands between a place and the sky. x the picture's place in the
+    // descriptor heap, y 1 when there is one, z its depth bias, w its width in texels.
+    float4 shelter;
+    row_major float4x4 shelterVP;
 };
 // Exposure only; the filmic curve CodeWalker's final pass applies runs after bloom.
 float3 tonemap(float3 c) {
@@ -78,6 +90,11 @@ float3 skyColourHaze(float3 d, bool haze) {
     float3 c = lerp(low, zenithCol.rgb, up);
     if (zen < z0) c = horiz + toTrans * tb * (zen / max(z0, 1e-4));
     c *= skyParams.x;
+    // Lightning lights the clouds, most of all around itself.
+    if (stormFlash.x > 0.0) {
+        float near = saturate(dot(d, boltDir.xyz));
+        c += stormFlash.rgb * (0.25 + boltDir.w * pow(near, 24.0));
+    }
     // Mie scattering around the sun.
     float mu = dot(d, sunDir.xyz);
     float k = abs(sunConst.y - sunConst.x * mu);

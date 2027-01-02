@@ -26,7 +26,7 @@ ath props picture prop_bench_01a -o pictures
 | --------- | ---- |
 | `ls`      | Lists an archive or a folder in one; `-r` walks everything below, archives included, `-l` adds kind, sizes and the encrypted flag, `--json` writes one object per line, `-g` filters by glob (`*`, `**`, `?`). |
 | `extract` | Extracts in parallel. Resources come out as standalone `RSC7` files with their stored compression; `--decoded` writes the inflated pages instead. `--expand` unpacks archives inside, `--flat` drops folders, `--skip-existing` leaves files in place. |
-| `graphics` | Shows and sets the renderer, ray tracing, DLSS, frame generation and traffic. See [Ray tracing and DLSS](RENDERING.md). |
+| `graphics` | Shows and sets the renderer, ray tracing, DLSS, frame generation, weather effects and traffic. See [Ray tracing and DLSS](RENDERING.md). |
 | `update`  | Looks for a new version and installs it; `--check` only looks. `--github-cli` reads a private repository with the GitHub CLI's sign-in. |
 | `cat`     | Writes one file to standard output. |
 | `find`    | Searches every archive in the game folder by name or path; `--mods` includes the mods folder. |

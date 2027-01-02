@@ -111,6 +111,15 @@ void direct(Surf s, float3 v, bool glossy, inout uint rng, out float3 diff, out 
             }
         }
     }
+    // A lightning flash, from where it strikes; the clouds it lights are part of the sky.
+    if (stormFlash.x > 0) {
+        float bl = saturate(dot(s.n, boltDir.xyz));
+        float3 side = dot(s.ng, boltDir.xyz) >= 0 ? s.ng : -s.ng;
+        if (bl > 0 && visible(leave(s.p, side), boltDir.xyz, shadowRange)) {
+            diff += stormFlash.rgb * bl;
+            if (glossy) spec += stormFlash.rgb * highlight(s.n, v, boltDir.xyz, s.f0, s.rough, 0.02);
+        }
+    }
     if (opts.z < 0.5) return;
     float3 wp = s.p + cam.xyz;
     uint2 near = lampsNear(wp);
@@ -153,7 +162,7 @@ float3 gameAmbient(Surf s) {
     c += ambientLight(1.0, s.n.z, natUp, natDown, s.ao.x);
     c += s.inside ? ambientLight(1.0, s.n.z, intUp, intDown, saturate(s.ao.y))
                   : ambientLight(1.0, s.n.z, artUp, artDown, saturate(s.ao.y));
-    return c;
+    return c + stormFlash.rgb * (0.4 * s.ao.x);
 }
 
 float3 held(float3 c) {
@@ -176,6 +185,7 @@ float3 path(float3 o, float3 d, float width, uint most, float tmax, inout uint r
         if (b == 0) first = h.t;
         width += h.t * cone;
         Surf s = surface(h, o, d, false, width);
+        weather(s, width, false);
         got += thr * s.emissive * emissiveK;
         float3 dl, sl;
         direct(s, -d, false, rng, dl, sl);

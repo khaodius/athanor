@@ -1195,27 +1195,27 @@ pub(super) fn grass_in_view<'a>(
 pub(super) type GrassWanted = ((u32, u32), u32, std::sync::Arc<[[u32; 4]]>);
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::rt::tests::{Bench, Canvas, SIZE, constants, vertex};
     use crate::world_pass::FrameConstants;
 
     /// Quads of (centre, half sides, normal, corner cards) in one mesh, a part each.
-    struct Quad {
+    pub(crate) struct Quad {
         c: [f32; 3],
-        u: [f32; 3],
+        pub(crate) u: [f32; 3],
         w: [f32; 3],
         n: [i8; 3],
         part: Part,
         /// Half the size of a card whose corners all stand at the centre.
-        card: Option<[f32; 2]>,
+        pub(crate) card: Option<[f32; 2]>,
     }
 
-    fn quad(c: [f32; 3], u: [f32; 3], w: [f32; 3], n: [i8; 3], part: Part) -> Quad {
+    pub(crate) fn quad(c: [f32; 3], u: [f32; 3], w: [f32; 3], n: [i8; 3], part: Part) -> Quad {
         Quad { c, u, w, n, part, card: None }
     }
 
-    fn part(diffuse: &str) -> Part {
+    pub(crate) fn part(diffuse: &str) -> Part {
         Part { diffuse: tex(diffuse), bumpiness: 1., ..Default::default() }
     }
 
@@ -1223,7 +1223,7 @@ mod tests {
         (!name.is_empty()).then(|| TexRef { hash: hash(name), embedded: true })
     }
 
-    fn hash(name: &str) -> u32 {
+    pub(crate) fn hash(name: &str) -> u32 {
         athanor_crypto::hash::joaat_lower(name.as_bytes())
     }
 
@@ -1238,7 +1238,7 @@ mod tests {
     }
 
     /// A texture the alpha test needs or not, by a function of the texel.
-    fn texture(
+    pub(crate) fn texture(
         b: &mut Bench,
         solid: &mut Vec<bool>,
         of: impl Fn(u32, u32) -> [u8; 4],
@@ -1254,7 +1254,11 @@ mod tests {
         GpuTexture { _tex: t.into(), srv, bytes: 0 }
     }
 
-    fn model(b: &mut Bench, textures: Vec<(u32, GpuTexture)>, quads: &[Quad]) -> ModelSlot {
+    pub(crate) fn model(
+        b: &mut Bench,
+        textures: Vec<(u32, GpuTexture)>,
+        quads: &[Quad],
+    ) -> ModelSlot {
         let (mut v, mut i, mut parts) = (Vec::new(), Vec::new(), Vec::new());
         for (k, q) in quads.iter().enumerate() {
             for (x, y) in [(-1f32, -1f32), (1., -1.), (1., 1.), (-1., 1.)] {
@@ -1319,7 +1323,7 @@ mod tests {
         )
     }
 
-    fn item(archetype: u32, at: [f32; 3], cam: &Camera) -> DrawItem {
+    pub(crate) fn item(archetype: u32, at: [f32; 3], cam: &Camera) -> DrawItem {
         DrawItem {
             archetype,
             transform: athanor_world::Mat4::translation(at[0], at[1], at[2]),

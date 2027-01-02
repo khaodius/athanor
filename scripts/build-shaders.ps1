@@ -32,7 +32,7 @@ foreach ($s in $shaders) {
 }
 
 $all = New-Object IO.MemoryStream
-$sources = @('..\..\shaders\frame.hlsl', 'scene.hlsl', 'light.hlsl', 'pathtrace.hlsl', 'filters.hlsl', 'geometry.hlsl')
+$sources = @('..\..\shaders\frame.hlsl', '..\..\shaders\storm.hlsl', 'scene.hlsl', 'light.hlsl', 'pathtrace.hlsl', 'filters.hlsl', 'geometry.hlsl')
 foreach ($f in $sources) {
     $bytes = [IO.File]::ReadAllBytes((Resolve-Path (Join-Path $src $f)))
     foreach ($b in $bytes) { if ($b -ne 13) { $all.WriteByte($b) } }

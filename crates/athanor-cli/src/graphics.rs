@@ -1,4 +1,5 @@
-//! `ath graphics`: the world view's renderer, path tracer, DLSS, frame generation and traffic,
+//! `ath graphics`: the world view's renderer, path tracer, DLSS, frame generation, weather
+//! effects and traffic,
 //! shown and set in the settings file.
 
 use std::path::PathBuf;
@@ -35,6 +36,10 @@ pub struct GraphicsArgs {
     /// How much traffic: 1 is the usual, 0.1 to 4.
     #[arg(long, value_name = "SHARE")]
     pub traffic_density: Option<f32>,
+    /// One weather effect, by the name this command prints: rain and snow (on=off), how much of
+    /// them (amount=1.5), wet_ground, snow_cover, lightning. Repeatable.
+    #[arg(long, value_name = "NAME=VALUE")]
+    pub weather: Vec<String>,
     /// One ray tracing setting, by the name this command prints: bounces=4. Repeatable.
     #[arg(short, long, value_name = "NAME=VALUE")]
     pub set: Vec<String>,
@@ -59,13 +64,13 @@ fn table(v: &impl Serialize) -> Result<Table> {
     Table::try_from(v).context("the settings do not serialize")
 }
 
-fn set_one(t: &mut Table, arg: &str) -> Result<()> {
+fn set_one(t: &mut Table, what: &str, arg: &str) -> Result<()> {
     let (name, text) =
         arg.split_once('=').ok_or_else(|| anyhow!("{arg}: write it as NAME=VALUE"))?;
     let (name, text) = (name.trim().replace('-', "_"), text.trim());
     let Some(v) = t.get_mut(&name) else {
         let names: Vec<_> = t.keys().map(String::as_str).collect();
-        bail!("there is no ray tracing setting {name}; there are {}", names.join(", "));
+        bail!("there is no {what} {name}; there are {}", names.join(", "));
     };
     let bad = || anyhow!("{name} cannot be {text}");
     *v = match v {
@@ -89,6 +94,7 @@ fn change(w: &mut World, a: &GraphicsArgs) -> Result<bool> {
         (w.renderer, w.tracing, w.dlss) = Default::default();
         let d = World::default();
         (w.traffic, w.traffic_density) = (d.traffic, d.traffic_density);
+        w.weather_effects = d.weather_effects;
     }
     if let Some(p) = a.preset {
         w.tracing = Tracing::preset(p);
@@ -96,10 +102,19 @@ fn change(w: &mut World, a: &GraphicsArgs) -> Result<bool> {
     if !a.set.is_empty() {
         let mut t = table(&w.tracing)?;
         for s in &a.set {
-            set_one(&mut t, s)?;
+            set_one(&mut t, "ray tracing setting", s)?;
         }
         w.tracing = Value::Table(t).try_into().map_err(|e: toml::de::Error| anyhow!("{e}"))?;
         w.tracing.sanitize();
+    }
+    if !a.weather.is_empty() {
+        let mut t = table(&w.weather_effects)?;
+        for s in &a.weather {
+            set_one(&mut t, "weather effect", s)?;
+        }
+        w.weather_effects =
+            Value::Table(t).try_into().map_err(|e: toml::de::Error| anyhow!("{e}"))?;
+        w.weather_effects.sanitize();
     }
     w.renderer = a.renderer.unwrap_or(w.renderer);
     w.traffic = a.traffic.unwrap_or(w.traffic);
@@ -117,6 +132,7 @@ fn change(w: &mut World, a: &GraphicsArgs) -> Result<bool> {
     Ok(a.reset
         || a.preset.is_some()
         || !a.set.is_empty()
+        || !a.weather.is_empty()
         || a.renderer.is_some()
         || a.dlss.is_some()
         || a.model.is_some()
@@ -156,7 +172,12 @@ pub fn run(a: &GraphicsArgs, quiet: bool) -> Result<()> {
     top.insert("preset".into(), preset);
     top.insert("traffic".into(), Value::Boolean(w.traffic));
     top.insert("traffic_density".into(), Value::Float(w.traffic_density.into()));
-    let parts = [("", top), ("dlss", table(&w.dlss)?), ("tracing", table(&w.tracing)?)];
+    let parts = [
+        ("", top),
+        ("dlss", table(&w.dlss)?),
+        ("weather", table(&w.weather_effects)?),
+        ("tracing", table(&w.tracing)?),
+    ];
     if a.json {
         let one = |t: &Table| -> Vec<String> {
             t.iter()
@@ -166,11 +187,12 @@ pub fn run(a: &GraphicsArgs, quiet: bool) -> Result<()> {
                 })
                 .collect()
         };
-        let [(_, top), (_, dlss), (_, tracing)] = &parts;
+        let [(_, top), (_, dlss), (_, weather), (_, tracing)] = &parts;
         println!(
-            "{{{},\"dlss\":{{{}}},\"tracing\":{{{}}}}}",
+            "{{{},\"dlss\":{{{}}},\"weather\":{{{}}},\"tracing\":{{{}}}}}",
             one(top).join(","),
             one(dlss).join(","),
+            one(weather).join(","),
             one(tracing).join(",")
         );
         return Ok(());
@@ -188,6 +210,8 @@ pub fn run(a: &GraphicsArgs, quiet: bool) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use athanor_settings::WeatherEffects;
+
     use super::*;
 
     #[test]
@@ -202,12 +226,15 @@ mod tests {
             frame_gen: Some(parse("x4").unwrap()),
             traffic: Some(true),
             traffic_density: Some(2.),
+            weather: vec!["amount=9".into(), "wet-ground=off".into()],
             set: vec!["bounces=99".into(), "sun-size=2".into(), "grass=off".into()],
             ..Default::default()
         };
         assert!(change(&mut w, &a).unwrap());
         assert_eq!((w.renderer, w.dlss.mode), (Renderer::PathTraced, DlssMode::UltraPerformance));
         assert_eq!((w.traffic, w.traffic_density), (true, 2.));
+        let rain = WeatherEffects { amount: 2., wet_ground: false, ..Default::default() };
+        assert_eq!(w.weather_effects, rain);
         assert_eq!((w.dlss.frame_gen, w.dlss.model), (FrameGen::X4, DlssModel::Auto));
         let want = Tracing {
             bounces: 8,
@@ -220,6 +247,8 @@ mod tests {
             let a = GraphicsArgs { set: vec![bad.into()], ..Default::default() };
             assert!(change(&mut w, &a).is_err(), "{bad}");
         }
+        let a = GraphicsArgs { weather: vec!["hail=1".into()], ..Default::default() };
+        assert!(change(&mut w, &a).is_err());
         let a = GraphicsArgs { traffic_density: Some(f32::NAN), ..Default::default() };
         assert!(change(&mut w, &a).is_err());
         assert_eq!(w.tracing, want);

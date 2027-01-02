@@ -217,13 +217,15 @@ pub fn run(ctx: &Ctx, c: TimecycleCommand) -> Result<()> {
                     let pick = |k| t.value(k).map_or("-".into(), fmt_f32);
                     writeln!(
                         o,
-                        "{:<12} {:<20} sun {:<5} cloud {:<5} rain {:<5} snow {:<5} fog {:<5}",
+                        "{:<12} {:<20} sun {:<5} cloud {:<5} rain {:<5} snow {:<5} lightning {:<5} wind {:<9} fog {:<5}",
                         t.name,
                         t.timecycle_file(),
                         pick("Sun"),
                         pick("Cloud"),
                         pick("Rain"),
                         pick("Snow"),
+                        pick("Lightning"),
+                        format!("{}-{}", pick("WindMin"), pick("WindMax")),
                         pick("Fog"),
                     )?;
                 }

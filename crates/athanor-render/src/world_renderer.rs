@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use anyhow::{Context, Result};
 use athanor_formats::map::EntityFields;
 use athanor_game::HashMap;
-use athanor_settings::{Denoiser, Dlss, DlssMode, FrameGen, Renderer, Tracing};
+use athanor_settings::{Denoiser, Dlss, DlssMode, FrameGen, Renderer, Tracing, WeatherEffects};
 use athanor_world::clouds::CloudHat;
 use athanor_world::math::Vec3;
 use athanor_world::mesh::{Blend, Mesh, Part, TerrainBlend, TexRef, VERTEX_SIZE, Water};
@@ -38,7 +38,9 @@ use crate::world_pass::{
 
 pub(crate) mod lamps;
 mod traced;
+mod weather;
 use traced::{GrassView, GrassWanted, Rays, Scene, grass_in_view};
+use weather::{SHELTER_RADIUS, SHELTER_REACH, SHELTER_SIZE, Weather};
 
 const STAGING_BYTES: u64 = 32 << 20;
 /// What one frame copies to video memory before leaving the rest to the next. Resources are
@@ -1093,7 +1095,7 @@ unsafe fn record_shadow(
 struct BundleJobs<'a> {
     roots: BundleRoots,
     white: D3D12_GPU_DESCRIPTOR_HANDLE,
-    shadow_cb: [u64; CASCADES.len()],
+    shadow_cb: [u64; VIEWS],
     shadow_psos: [ID3D12PipelineState; 2],
     psos: [ID3D12PipelineState; 3],
     depth_psos: [ID3D12PipelineState; 2],
@@ -1781,9 +1783,10 @@ pub struct WorldRenderer {
     main_spare: Vec<MainDraw>,
     shadow_spare: Vec<Vec<ShadowDraw>>,
     /// Each cascade as last drawn.
-    cascades: [Cascade; CASCADES.len()],
+    cascades: [Cascade; VIEWS],
     /// The last frame shadows were on.
     shadow_frame: u64,
+    shelter_frame: u64,
     timer: Option<GpuTimer<MARKS>>,
     depth_first: DepthFirst,
     /// By descriptor, whether its texture has no texel the alpha test would drop.
@@ -1857,6 +1860,8 @@ pub struct WorldRenderer {
     /// The view's height in pixels, which sizes the widget.
     pub view_height: f32,
     lines: Vec<LineVertex>,
+    /// The lightning bolt's ribbons.
+    sky_lines: Vec<LineVertex>,
     overlay: Vec<LineVertex>,
     /// The water quads as one static mesh, made once water.xml has loaded.
     water_mesh: Option<CollisionMesh>,
@@ -1906,6 +1911,7 @@ pub struct WorldRenderer {
     /// The current mode's items near the camera, drawn as boxes and picked from.
     near_items: Vec<(ItemRef, MapItem)>,
     shadow: Option<ShadowMap>,
+    weather: Weather,
     /// Collision meshes by file name hash.
     collision: HashMap<u32, CollisionMesh>,
     /// Nav mesh cells' triangles by area id.
@@ -2017,6 +2023,43 @@ struct ShadowMap {
     readable: bool,
 }
 
+impl ShadowMap {
+    fn new(device: &ID3D12Device, heap: &mut Descriptors, size: u32) -> Result<Self> {
+        let tex = crate::device::shadow_map(device, size)?;
+        let (own, start, _) =
+            crate::device::descriptor_heap(device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1)?;
+        let dsv = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: start };
+        let dsv_desc = D3D12_DEPTH_STENCIL_VIEW_DESC {
+            Format: DXGI_FORMAT_D32_FLOAT,
+            ViewDimension: D3D12_DSV_DIMENSION_TEXTURE2D,
+            ..Default::default()
+        };
+        // SAFETY: a view of a live texture into a heap this map owns.
+        unsafe { device.CreateDepthStencilView(&tex, Some(&dsv_desc), dsv) };
+        let srv = heap.alloc().context("no slot for a shadow map")?;
+        texture_view(device, heap, srv, &tex, DXGI_FORMAT_R32_FLOAT, 1);
+        Ok(Self { tex, _dsv_heap: own, dsv, srv, readable: false })
+    }
+
+    /// Makes the map writable, or readable again.
+    ///
+    /// # Safety
+    /// `list` is open, on the render thread.
+    unsafe fn turn(&mut self, list: &ID3D12GraphicsCommandList, readable: bool) {
+        if self.readable == readable {
+            return;
+        }
+        let (read, write) =
+            (D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        let (from, to) = if readable { (write, read) } else { (read, write) };
+        let b = transition(&self.tex, from, to);
+        // SAFETY: per the caller; the map is in the state it was left in.
+        unsafe { list.ResourceBarrier(std::slice::from_ref(&b)) };
+        release_barrier(b);
+        self.readable = readable;
+    }
+}
+
 /// Where the frame is drawn: the caller's colour and depth, their views and their size.
 #[derive(Debug, Clone, Copy)]
 pub struct Targets<'a> {
@@ -2118,6 +2161,8 @@ pub struct Environment {
     pub clouds: String,
     /// Height fog and aerial perspective.
     pub fog: bool,
+    /// Rain, snow and lightning.
+    pub weather_effects: WeatherEffects,
     /// The sea and lakes.
     pub water: bool,
     /// Grass batches.
@@ -2189,6 +2234,7 @@ impl Default for Environment {
             shadows: true,
             clouds: "contrails".into(),
             fog: true,
+            weather_effects: WeatherEffects::default(),
             water: true,
         }
     }
@@ -2197,13 +2243,19 @@ impl Default for Environment {
 /// The shadow cascades: the radius around a point ahead of the camera each covers, nearest
 /// first, as CodeWalker splits its shadow map by distance. Each takes a quarter of the atlas.
 const CASCADES: [f32; 4] = [24., 80., 260., 900.];
+/// The map seen from above, for what stands in the rain's way: drawn as a cascade is, after
+/// them, into a picture of its own.
+const SHELTER: usize = CASCADES.len();
+const VIEWS: usize = CASCADES.len() + 1;
+/// How far around its middle each view reaches.
+const REACH: [f32; VIEWS] = [CASCADES[0], CASCADES[1], CASCADES[2], CASCADES[3], SHELTER_RADIUS];
 /// The shadow atlas's size in texels; each cascade is half that across.
 const SHADOW_SIZE: u32 = 4096;
 const CASCADE_SIZE: u32 = SHADOW_SIZE / 2;
 
 /// The frames a cascade is kept for while what it holds changes: the near ones, whose texels
 /// are fine and casters few, are drawn the most often.
-const CASCADE_FRAMES: [u64; 4] = [2, 3, 5, 8];
+const CASCADE_FRAMES: [u64; VIEWS] = [2, 3, 5, 8, 8];
 /// The near cascades are drawn this often with nothing changed too, for trees in the wind.
 const SWAYING: usize = 2;
 
@@ -2252,7 +2304,7 @@ impl Cascade {
         // Kept past an eighth of its reach off centre, it would leave the view's edge bare; past
         // half a degree, the shadows would visibly lie wrong.
         if self.frame == 0
-            || (centre - self.centre).length() > CASCADES[k] * 0.125
+            || (centre - self.centre).length() > REACH[k] * 0.125
             || turned > 0.0087
             || self.to_light.dot(to_light) < 0.
         {
@@ -2301,13 +2353,14 @@ fn light_view_projection(
     cam: &Camera,
     to_light: athanor_world::Vec3,
     radius: f32,
+    size: u32,
 ) -> athanor_world::Mat4 {
     use athanor_world::{Mat4, Vec3};
     let l = to_light.normalize();
     let up = if l.z.abs() > 0.99 { Vec3::new(0., 1., 0.) } else { Vec3::Z };
     let view0 = Mat4::look_to(Vec3::ZERO, l * -1., up);
     let c = view0.transform_point(cascade_centre(cam, radius));
-    let texel = 2. * radius / CASCADE_SIZE as f32;
+    let texel = 2. * radius / size as f32;
     let (x, y) = ((c.x / texel).round() * texel, (c.y / texel).round() * texel);
     // Casters up to 1500 m towards the light are kept in range.
     let view = Mat4::translation(-x, -y, -(c.z + 1500.)).mul(&view0);
@@ -2388,6 +2441,7 @@ fn frame_constants(cam: &Camera, aspect: f32, l: &Lighting, env: &Environment) -
         cloud_light: l.cloud_light,
         interior_up: int_up,
         interior_down: int_down,
+        ..Default::default()
     }
 }
 
@@ -2419,6 +2473,7 @@ fn still_mark(fc: &FrameConstants, t: &Tracing, marks: Marks, scene: u64) -> u64
     // The clock, for the water and the wind.
     fc.opts[1] = 0.;
     fc.wind = [0.; 4];
+    fc.storm_flash[3] = 0.;
     let mut h = std::hash::DefaultHasher::new();
     // SAFETY: the constants are plain floats.
     unsafe { plain(std::slice::from_ref(&fc)) }.hash(&mut h);
@@ -2612,8 +2667,9 @@ impl WorldRenderer {
             bundles: [Vec::new(), Vec::new()],
             main_spare: Vec::new(),
             shadow_spare: Vec::new(),
-            cascades: [Cascade::default(); CASCADES.len()],
+            cascades: [Cascade::default(); VIEWS],
             shadow_frame: 0,
+            shelter_frame: 0,
             depth_first: DepthFirst::default(),
             solid_srv: vec![false; DESCRIPTORS as usize],
             timer: GpuTimer::new(device)
@@ -2657,6 +2713,7 @@ impl WorldRenderer {
             helpers: Helpers::default(),
             view_height: 720.,
             lines: Vec::new(),
+            sky_lines: Vec::new(),
             overlay: Vec::new(),
             water_mesh: None,
             water_built: (0, false),
@@ -2684,6 +2741,7 @@ impl WorldRenderer {
             brush_at: None,
             near_items: Vec::new(),
             shadow: None,
+            weather: Weather::default(),
             collision: HashMap::default(),
             navmeshes: HashMap::default(),
             popzones: None,
@@ -3764,7 +3822,9 @@ impl WorldRenderer {
                 ));
             }
         }
-        if let Some(t) = self.traffic.as_ref().filter(|_| traffic::lamps_on(hour)) {
+        if let Some(t) =
+            self.traffic.as_ref().filter(|_| self.weather.dims() || traffic::lamps_on(hour))
+        {
             out.extend(t.lamps(cam, range + HEADLIGHT.falloff).map(|l| {
                 let d = (l.position - cam).length() - HEADLIGHT.falloff;
                 let (position, direction) = (l.position.to_array(), l.direction.to_array());
@@ -3834,7 +3894,7 @@ impl WorldRenderer {
     }
 
     /// Draws lines (0 depth tested, 1 over everything), glows (2, one per vertex) or
-    /// translucent triangles (3).
+    /// translucent triangles (3), or lightning (4).
     fn draw_lines(
         &mut self,
         device: &ID3D12Device,
@@ -3845,6 +3905,7 @@ impl WorldRenderer {
             0 => &self.lines,
             1 => &self.overlay,
             3 => &self.tris,
+            4 => &self.sky_lines,
             _ => &self.sprites,
         };
         if v.is_empty() {
@@ -3868,6 +3929,12 @@ impl WorldRenderer {
             if kind == 2 {
                 list.SetPipelineState(&self.pass.sprites);
                 list.DrawInstanced(6, count, 0, 0);
+            } else if kind == 4 {
+                let mut dc = [0f32; DRAW_WORDS as usize];
+                dc[0] = self.weather.bolt_light();
+                list.SetPipelineState(&self.pass.bolt);
+                list.SetGraphicsRoot32BitConstants(0, DRAW_WORDS, dc.as_ptr().cast(), 0);
+                list.DrawInstanced(count, 1, 0, 0);
             } else if kind == 3 {
                 list.SetPipelineState(&self.pass.tris);
                 list.DrawInstanced(count, 1, 0, 0);
@@ -6234,7 +6301,11 @@ impl WorldRenderer {
         // Rays reach what the view does not: things out of sight around the camera, and behind
         // the occluders, still cast shadows and show in reflections.
         let tracing = self.rays.may_trace(&self.env);
-        let reach = if tracing { self.env.tracing.range } else { 0. };
+        let reach = match tracing {
+            true => self.env.tracing.range,
+            false if self.weather.needs_shelter() => SHELTER_REACH,
+            false => 0.,
+        };
         let frustum = &frustum.with_reach(cam.position, reach);
         self.streamer.occlusion =
             self.env.occlusion && !tracing && std::env::var_os("ATHANOR_NO_OCCLUSION").is_none();
@@ -6249,8 +6320,8 @@ impl WorldRenderer {
             );
         let traffic = self.env.traffic;
         self.streamer.want_paths = traffic || self.helpers.paths || mode == Some(ItemKind::Path);
-        // At night the traffic's lights show from afar.
-        let far = traffic && traffic::lamps_on(self.env.hour);
+        // At night and in the rain the traffic's lights show from afar.
+        let far = traffic && (self.weather.dims() || traffic::lamps_on(self.env.hour));
         self.streamer.paths_reach = if far { NIGHT_PATHS } else { 1 };
         self.streamer.want_bounds = traffic;
         self.streamer.want_trains = self.helpers.trains || mode == Some(ItemKind::TrainTrack);
@@ -6441,6 +6512,7 @@ impl WorldRenderer {
         let collision_only =
             show_collision && self.helpers.collision_view == athanor_settings::CollisionView::Only;
         let show_nav = self.helpers.nav_meshes || mode == Some(ItemKind::NavMesh);
+        let wire = self.env.wireframe;
         let t2 = std::time::Instant::now();
         // While a model loads, what is loaded of its LOD tree stands in for it, as CodeWalker
         // waits for children to load: its nearest LOD parent that is ready, however far up, or,
@@ -6636,6 +6708,20 @@ impl WorldRenderer {
         };
         UV_TIME.store(uv_t.to_bits(), std::sync::atomic::Ordering::Relaxed);
         fc.wind = wind_vector(fc.opts[1]);
+        let brings = match &self.timecycle {
+            Some(tc) => tc.read().unwrap_or_else(|e| e.into_inner()).storm(&self.env.weather),
+            None => Default::default(),
+        };
+        // Only in the lit view: the others show the map's own data.
+        let mut effects = self.env.weather_effects;
+        effects.on &= self.env.render_mode == 0
+            && !wire
+            && !collision_only
+            && cam.projection == athanor_world::Projection::Perspective;
+        let still = self.env.renderer == Renderer::PathTraced
+            && self.env.tracing.denoiser == Denoiser::Accumulate;
+        self.weather.advance(brings, &effects, still, cam, &mut fc);
+        fc.rain_dir[3] = 1. / targets.height as f32;
         // ATHANOR_RENDER_SCALE overrides the option, for comparing frame times at a glance.
         let scale = std::env::var("ATHANOR_RENDER_SCALE")
             .ok()
@@ -6666,18 +6752,26 @@ impl WorldRenderer {
             && self.env.shadows
             && self.env.render_mode == 0
             && self.lighting.light_dir.z > 0.05;
-        let mut light_vp = CASCADES.map(|r| light_view_projection(cam, self.lighting.light_dir, r));
+        let sheltered = self.weather.needs_shelter();
+        let to_light = self.lighting.light_dir.normalize();
+        let to_cloud = Vec3::new(-fc.rain_dir[0], -fc.rain_dir[1], -fc.rain_dir[2]);
+        let towards: [Vec3; VIEWS] =
+            std::array::from_fn(|k| if k == SHELTER { to_cloud } else { to_light });
+        let mut light_vp: [_; VIEWS] = std::array::from_fn(|k| {
+            let size = if k == SHELTER { SHELTER_SIZE } else { CASCADE_SIZE };
+            light_view_projection(cam, towards[k], REACH[k], size)
+        });
         // Which cascades draw again. The world is static, so a cascade's map and matrix hold
         // from frame to frame until the view, the light or what is loaded changes, and then for
         // a few frames more: at most one that is merely due draws a frame, the longest overdue.
-        let to_light = self.lighting.light_dir.normalize();
-        let scene = if shadows { scene_mark(&items, self.arrivals) } else { 0 };
-        let mut redraw = [true; CASCADES.len()];
+        let scene = if shadows || sheltered { scene_mark(&items, self.arrivals) } else { 0 };
+        let mut redraw: [bool; VIEWS] =
+            std::array::from_fn(|k| if k == SHELTER { sheltered } else { shadows });
         if shadows
             && self.shadow.as_ref().is_some_and(|s| s.readable)
             && self.shadow_frame + 1 == self.frame
         {
-            let state: [Redraw; CASCADES.len()] = std::array::from_fn(|k| {
+            let state: [Redraw; SHELTER] = std::array::from_fn(|k| {
                 let centre = cascade_centre(cam, CASCADES[k]);
                 let moving = self.traffic.as_ref().filter(|_| k < DRIVEN);
                 let state = self.cascades[k].redraw(k, self.frame, centre, to_light, scene);
@@ -6700,24 +6794,32 @@ impl WorldRenderer {
                 }
             }
         }
+        if sheltered
+            && self.weather.shelter.as_ref().is_some_and(|s| s.readable)
+            && self.shelter_frame + 1 == self.frame
+        {
+            let centre = cascade_centre(cam, SHELTER_RADIUS);
+            let last = &self.cascades[SHELTER];
+            // The wind turns the rain a little all the time: by less than shows, mostly.
+            if last.redraw(SHELTER, self.frame, centre, to_cloud, scene) == Redraw::No {
+                redraw[SHELTER] = false;
+                light_vp[SHELTER] = last.vp;
+            }
+        }
+        if sheltered {
+            if self.weather.shelter.is_none() {
+                self.weather.shelter = Some(ShadowMap::new(device, &mut self.heap, SHELTER_SIZE)?);
+            }
+            let srv = self.weather.shelter.as_ref().map_or(0, |s| s.srv);
+            // About 12 cm, over the same range.
+            fc.shelter = [srv as f32, 1., 0.00004, SHELTER_SIZE as f32];
+            fc.shelter_vp = light_vp[SHELTER].0;
+        }
         if shadows {
             if self.shadow.is_none() {
-                let tex = crate::device::shadow_map(device, SHADOW_SIZE)?;
-                let (heap, start, _) =
-                    crate::device::descriptor_heap(device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1)?;
-                let dsv = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: start };
-                let dsv_desc = D3D12_DEPTH_STENCIL_VIEW_DESC {
-                    Format: DXGI_FORMAT_D32_FLOAT,
-                    ViewDimension: D3D12_DSV_DIMENSION_TEXTURE2D,
-                    ..Default::default()
-                };
-                // SAFETY: a view of a live texture into a heap this map owns.
-                unsafe { device.CreateDepthStencilView(&tex, Some(&dsv_desc), dsv) };
-                let srv = self.heap.alloc().expect("a slot for the shadow map");
-                texture_view(device, &self.heap, srv, &tex, DXGI_FORMAT_R32_FLOAT, 1);
-                self.shadow = Some(ShadowMap { tex, _dsv_heap: heap, dsv, srv, readable: false });
+                self.shadow = Some(ShadowMap::new(device, &mut self.heap, SHADOW_SIZE)?);
             }
-            fc.light_vp = light_vp.map(|m| m.0);
+            fc.light_vp = std::array::from_fn(|k| light_vp[k].0);
             // About 20 cm of depth over the 3 km range, beside the rasterizer bias.
             fc.shadow = [1., 1. / SHADOW_SIZE as f32, 0.00007, CASCADES.len() as f32];
         }
@@ -6792,9 +6894,9 @@ impl WorldRenderer {
             // SAFETY: a query on a live buffer.
             Some(unsafe { buf.GetGPUVirtualAddress() + off })
         };
-        let shadow_cb = if shadows {
-            let mut cbs = [0u64; CASCADES.len()];
-            for (k, cb) in cbs.iter_mut().enumerate() {
+        let shadow_cb = if shadows || sheltered {
+            let mut cbs = [0u64; VIEWS];
+            for (k, cb) in cbs.iter_mut().enumerate().filter(|(k, _)| redraw[*k]) {
                 let mut sc = fc;
                 sc.vp = light_vp[k].0;
                 sc.cam = [cam.position.x, cam.position.y, cam.position.z, 0.];
@@ -6830,7 +6932,6 @@ impl WorldRenderer {
         let fwd = cam.forward();
         let frame = self.frame;
         let selected = self.marks();
-        let wire = self.env.wireframe;
         // Radians a pixel of the scene, for picking meshes' versions; 0, in parallel
         // projections and wireframe, draws every mesh as it is. ATHANOR_FULL_MESHES does so too,
         // for comparing.
@@ -6864,24 +6965,27 @@ impl WorldRenderer {
         // of the same archetype and mesh as the main pass is.
         let t_shadow = std::time::Instant::now();
         let mut shadow_lists = std::mem::take(&mut self.shadow_spare);
-        shadow_lists.resize_with(CASCADES.len(), Vec::new);
+        shadow_lists.resize_with(VIEWS, Vec::new);
         for l in &mut shadow_lists {
             l.clear();
         }
-        if shadow_cb.is_some() && self.shadow.is_some() {
-            for (k, &radius) in CASCADES.iter().enumerate() {
+        if shadow_cb.is_some() {
+            for (k, &radius) in REACH.iter().enumerate() {
                 if !redraw[k] {
                     continue;
                 }
                 // Only casters whose bounds reach the cascade's square, seen from the light.
                 let lvp = &light_vp[k];
                 // Casters under three texels of the cascade leave no shadow worth its draws.
-                let texel = 2. * radius / CASCADE_SIZE as f32;
+                let above = k == SHELTER;
+                let texel = 2. * radius / if above { SHELTER_SIZE } else { CASCADE_SIZE } as f32;
                 let smallest = 3. * texel;
                 let casts = |it: &DrawItem| {
                     // Kept for many frames, the far ones would hold where vehicles were.
                     let gone = k >= DRIVEN && traffic::owns(it.entity);
-                    if it.radius < smallest || !it.casts_shadow || gone {
+                    // An interior casts no shadow, but its roof keeps the rain out.
+                    let counts = it.casts_shadow || (above && it.radius > 2.);
+                    if it.radius < smallest || !counts || gone {
                         return false;
                     }
                     let t = &it.transform.0;
@@ -7317,7 +7421,7 @@ impl WorldRenderer {
             let ctx = BundleJobs {
                 roots,
                 white: self.heap.gpu(white),
-                shadow_cb: shadow_cb.unwrap_or([cb_va; CASCADES.len()]),
+                shadow_cb: shadow_cb.unwrap_or([cb_va; VIEWS]),
                 shadow_psos: self.pass.shadow.clone(),
                 psos: psos.clone(),
                 depth_psos: self.pass.depth_first.clone(),
@@ -7341,71 +7445,70 @@ impl WorldRenderer {
             }
         }
 
-        // The shadow map, seen from the light, a quarter per cascade.
-        if let (Some(sm), Some(scb)) = (self.shadow.as_mut(), shadow_cb) {
+        // The shadow map, seen from the light, a quarter per cascade, and the map from above.
+        if let Some(scb) = shadow_cb {
             if let Some(t) = self.timer.as_ref() {
                 // SAFETY: the list is open.
                 unsafe { t.mark(list, self.frame, 1) };
             }
-            // SAFETY: recording on the render thread; the shadow map is owned by `self`, and
+            let views = [(&mut self.shadow, shadows, 0..SHELTER)].into_iter().chain([(
+                &mut self.weather.shelter,
+                sheltered,
+                SHELTER..VIEWS,
+            )]);
+            // SAFETY: recording on the render thread; the maps are owned by `self`, and
             // the bundles executed were recorded against this frame's heaps and root signature.
             unsafe {
-                if sm.readable {
-                    let b = transition(
-                        &sm.tex,
-                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                        D3D12_RESOURCE_STATE_DEPTH_WRITE,
-                    );
-                    list.ResourceBarrier(std::slice::from_ref(&b));
-                    release_barrier(b);
-                }
-                list.OMSetRenderTargets(0, None, false, Some(&sm.dsv));
+                // Neither is read while it is drawn.
                 list.SetGraphicsRootDescriptorTable(3, self.heap.gpu(white));
-                for k in 0..CASCADES.len() {
-                    if !redraw[k] {
-                        continue;
+                for (map, on, views) in views {
+                    let Some(sm) = map.as_mut().filter(|_| on) else { continue };
+                    if views.clone().any(|k| redraw[k]) {
+                        sm.turn(list, false);
+                        list.OMSetRenderTargets(0, None, false, Some(&sm.dsv));
                     }
-                    let (qx, qy) = ((k as u32 & 1) * CASCADE_SIZE, (k as u32 >> 1) * CASCADE_SIZE);
-                    let rect = windows::Win32::Foundation::RECT {
-                        left: qx as i32,
-                        top: qy as i32,
-                        right: (qx + CASCADE_SIZE) as i32,
-                        bottom: (qy + CASCADE_SIZE) as i32,
-                    };
-                    list.RSSetViewports(&[D3D12_VIEWPORT {
-                        TopLeftX: qx as f32,
-                        TopLeftY: qy as f32,
-                        Width: CASCADE_SIZE as f32,
-                        Height: CASCADE_SIZE as f32,
-                        MinDepth: 0.,
-                        MaxDepth: 1.,
-                    }]);
-                    list.RSSetScissorRects(&[rect]);
-                    list.ClearDepthStencilView(
-                        sm.dsv,
-                        D3D12_CLEAR_FLAG_DEPTH,
-                        1.0,
-                        0,
-                        Some(&[rect]),
-                    );
-                    if parallel {
-                        for (j, (c, _)) in jobs.iter().enumerate() {
-                            if *c == Job::Cascade(k) {
-                                list.ExecuteBundle(&self.bundles[parity][j].list);
+                    for k in views.filter(|&k| redraw[k]) {
+                        let (qx, qy, size) = if k == SHELTER {
+                            (0, 0, SHELTER_SIZE)
+                        } else {
+                            let (x, y) = (k as u32 & 1, k as u32 >> 1);
+                            (x * CASCADE_SIZE, y * CASCADE_SIZE, CASCADE_SIZE)
+                        };
+                        let rect = windows::Win32::Foundation::RECT {
+                            left: qx as i32,
+                            top: qy as i32,
+                            right: (qx + size) as i32,
+                            bottom: (qy + size) as i32,
+                        };
+                        list.RSSetViewports(&[D3D12_VIEWPORT {
+                            TopLeftX: qx as f32,
+                            TopLeftY: qy as f32,
+                            Width: size as f32,
+                            Height: size as f32,
+                            MinDepth: 0.,
+                            MaxDepth: 1.,
+                        }]);
+                        list.RSSetScissorRects(&[rect]);
+                        list.ClearDepthStencilView(
+                            sm.dsv,
+                            D3D12_CLEAR_FLAG_DEPTH,
+                            1.0,
+                            0,
+                            Some(&[rect]),
+                        );
+                        if parallel {
+                            for (j, (c, _)) in jobs.iter().enumerate() {
+                                if *c == Job::Cascade(k) {
+                                    list.ExecuteBundle(&self.bundles[parity][j].list);
+                                }
                             }
+                        } else {
+                            list.SetGraphicsRootConstantBufferView(1, scb[k]);
+                            record_shadow(list, &shadow_lists[k], &self.pass.shadow);
                         }
-                    } else {
-                        list.SetGraphicsRootConstantBufferView(1, scb[k]);
-                        record_shadow(list, &shadow_lists[k], &self.pass.shadow);
                     }
+                    sm.turn(list, true);
                 }
-                let b = transition(
-                    &sm.tex,
-                    D3D12_RESOURCE_STATE_DEPTH_WRITE,
-                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                );
-                list.ResourceBarrier(std::slice::from_ref(&b));
-                release_barrier(b);
                 // As after the main pass's bundles: every frame binding again, not just the
                 // constants the cascades changed.
                 list.SetGraphicsRootSignature(&self.pass.root);
@@ -7417,13 +7520,17 @@ impl WorldRenderer {
                 list.SetGraphicsRootShaderResourceView(8, instances_va.unwrap_or(cb_va));
                 list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             }
-            sm.readable = true;
-            self.shadow_frame = self.frame;
-            for k in (0..CASCADES.len()).filter(|&k| redraw[k]) {
+            if shadows {
+                self.shadow_frame = self.frame;
+            }
+            if sheltered {
+                self.shelter_frame = self.frame;
+            }
+            for k in (0..VIEWS).filter(|&k| redraw[k]) {
                 self.cascades[k] = Cascade {
                     frame: self.frame,
-                    centre: cascade_centre(cam, CASCADES[k]),
-                    to_light,
+                    centre: cascade_centre(cam, REACH[k]),
+                    to_light: towards[k],
                     scene,
                     vp: light_vp[k],
                 };
@@ -7710,6 +7817,10 @@ impl WorldRenderer {
             }
         }
 
+        // Drops breaking on the ground: the water's surface hides those on its bed.
+        // SAFETY: the list is open with the frame's bindings; the map from above was drawn.
+        draws += unsafe { self.weather.draw_splashes(list, &self.pass, cam) };
+
         // The water surface, over the sky and the sea bed, under the blended parts: the water
         // quads, then the rivers and pools, then their foam, each far to near.
         let quads = self.env.water && water_shading && self.water_mesh.is_some() && !plan.trace;
@@ -7802,10 +7913,16 @@ impl WorldRenderer {
         if self.env.lod_lights && (self.env.hour < 6. || self.env.hour > 20.) {
             self.streamer.distant_lights(&mut self.sprites);
         }
-        if let Some(t) = self.traffic.as_ref().filter(|_| traffic::lamps_on(self.env.hour)) {
+        let lit = self.weather.dims() || traffic::lamps_on(self.env.hour);
+        if let Some(t) = self.traffic.as_ref().filter(|_| lit) {
             t.glows(cam.position, self.env.traffic_density, self.env.hour, &mut self.sprites);
         }
+        self.sky_lines =
+            self.weather.bolt_ribbons(cam, fc.rain_dir[3] * 2. * (cam.fov_y * 0.5).tan());
+        self.draw_lines(device, list, 4)?;
         self.draw_lines(device, list, 2)?;
+        // SAFETY: as for the splashes.
+        draws += unsafe { self.weather.draw_fall(list, &self.pass, cam) };
 
         // Bloom and the filmic curve into the output; the editor helpers draw over that.
         let tonemap = self.env.hdr && self.env.render_mode == 0;

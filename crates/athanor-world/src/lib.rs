@@ -24,6 +24,7 @@ pub mod ramcache;
 pub mod reduce;
 pub mod scenarios;
 pub mod snap;
+pub mod storm;
 pub mod stream;
 pub mod terrainmaps;
 pub mod texture;

@@ -26,7 +26,7 @@ pub const TERRAIN_WORD: u32 = 24;
 /// A terrain texture that is missing.
 pub const NO_TEXTURE: u32 = u32::MAX;
 /// The per-frame constant buffer, in float4s; see [`FrameConstants`].
-pub const FRAME_VECTORS: usize = 52;
+pub const FRAME_VECTORS: usize = 61;
 
 /// The per-frame constants, laid out as the shaders read them.
 #[repr(C)]
@@ -87,6 +87,18 @@ pub struct FrameConstants {
     /// interiors in place of `artificial_up` and `artificial_down`.
     pub interior_up: [f32; 4],
     pub interior_down: [f32; 4],
+    /// The weather: x rain, y snow falling, z how wet the ground is, w the snow lying on it.
+    pub storm: [f32; 4],
+    /// rgb what a lightning flash lights the map with, w the weather's clock in seconds.
+    pub storm_flash: [f32; 4],
+    /// xyz towards the lightning, w how bright the clouds around it are.
+    pub bolt_dir: [f32; 4],
+    /// xyz the way the rain falls.
+    pub rain_dir: [f32; 4],
+    /// The map from above, which tells what is open to the sky: x the picture's heap index, y 1
+    /// when there is one, z its depth bias, w its width in texels.
+    pub shelter: [f32; 4],
+    pub shelter_vp: [[f32; 4]; 4],
 }
 
 const _: () = assert!(std::mem::size_of::<FrameConstants>() == FRAME_VECTORS * 16);
@@ -213,6 +225,31 @@ float shadowAt(float3 wp) {
     }
     return 1.0;
 }
+"#,
+    include_str!("shaders/storm.hlsl"),
+    r#"
+// How open to the sky a point is, from the map as seen from above, along the way the rain falls.
+// Past its edge everything is.
+float openAt(float3 wp) {
+    if (shelter.y < 0.5) return 1.0;
+    float3 p = mul(shelterVP, float4(wp, 1)).xyz;
+    float2 uv = p.xy * float2(0.5, -0.5) + 0.5;
+    float2 edge = min(uv, 1.0 - uv);
+    if (min(edge.x, edge.y) <= 0.005) return 1.0;
+    float2 at = uv * shelter.w - 0.5;
+    int2 b = int2(floor(at));
+    float2 f = at - b;
+    float z = p.z - shelter.z;
+    Texture2D top = heapTex[(uint)shelter.x];
+    float4 s = float4(top.Load(int3(b, 0)).r, top.Load(int3(b + int2(1, 0), 0)).r,
+        top.Load(int3(b + int2(0, 1), 0)).r, top.Load(int3(b + int2(1, 1), 0)).r) >= z;
+    float o = lerp(lerp(s.x, s.y, f.x), lerp(s.z, s.w, f.x), f.y);
+    return lerp(1.0, o, saturate(min(edge.x, edge.y) * 20.0));
+}
+// A surface's: looked up a little off it, or a wall would stand in its own shelter.
+float openOn(float3 wp, float3 gn, bool inside) {
+    return inside ? 0.0 : openAt(wp + gn * 0.2);
+}
 
 // Water, as CodeWalker's water shader draws it. The words of a water draw: mat.xyz the
 // ripples' speed, scale and bumpiness, mat.w the mode (0 surface, 1 river foam, 2 shore foam);
@@ -243,6 +280,7 @@ float3 waterNormal(float3 wp, float3 gn, float amount, float2 flow, float3 rp, u
     if (wt.x == NO_TEX || wt.y == NO_TEX) return gn;
     float fade = saturate(1.0 - distance(wp, cam.xyz) / 3000.0);
     float2 s = waterRipples(wp.xy, flow, rp, wt.x, wt.y) * amount * fade;
+    if (storm.x > 0.0) s += rainRings(wp.xy, fwidth(wp.x) + fwidth(wp.y)) * openAt(wp);
     return normalize(float3(s + gn.xy, gn.z));
 }
 
@@ -263,6 +301,7 @@ float4 waterLit(float3 wp, float3 n, float3 albedo, float alpha, float specAmt, 
     float sh = shadowAt(wp);
     float3 c = albedo * (lightAmb.rgb + lightCol.rgb * saturate(dot(n, lightDir.xyz)) * sh);
     c += ambientLight(albedo, n.z, natUp, natDown, 1.0);
+    c += albedo * stormFlash.rgb * 0.6;
     float3 r = reflect(vd, n);
     float sp = max(exp(saturate(dot(r, lightDir.xyz)) * 10.0) - 1.0, 0.0);
     c += lightCol.rgb * (0.00006 * sp * specAmt * sh);
@@ -610,6 +649,31 @@ float4 ps(VOut i, bool front : SV_IsFrontFace COVERAGE_OUT) : SV_Target {
             n = safeNorm(t * bxy.x + b * bxy.y + n * bz, n);
         }
         sv.xy *= sv.xy;
+        bool inside = i.sel.z > 0.5;
+        Weathered wet = (Weathered)0;
+        // Cables are too thin for it, and decals that only bend the light have no colour.
+        #ifndef CABLE
+        [branch] if (storm.z + storm.w > 0.0 && extra.w != 5 && hl.x < 0.5) {
+            float3 at = i.wp;
+            bool soft = i.sel.y < -0.5 || hl.y > 0.5;
+            wet = weathered(at, gn, n, openOn(at, gn, inside));
+            // Grass and tree cards hold no water, and little snow.
+            if (soft) { wet.puddle = 0; wet.film *= 0.5; wet.snow *= 0.6; }
+        #ifdef BLEND
+            // Glass stands upright: what lies on it runs off.
+            float flatness = saturate(gn.z * 4.0 - 1.0);
+            wet.film *= flatness; wet.puddle *= flatness; wet.snow *= flatness;
+        #endif
+            diff = weatheredColour(diff, wet);
+            n = weatheredNormal(n, gn, wet, at, fwidth(at.x) + fwidth(at.y));
+            // Lamps and the sun glint on it.
+            if (!soft) {
+                sv.x = lerp(sv.x * (1.0 - wet.snow), 1.0, max(wet.film * 0.3, wet.puddle * 0.7));
+            }
+        }
+        #endif
+        float glint = mat.y;
+        if (wet.film > 0.0) glint = lerp(glint, max(glint, 1.0), saturate(wet.film * 2.0));
         float3 refl = reflect(normalize(i.wp - cam.xyz), n);
         // Specular anti-aliasing: where the normal turns quickly across a pixel (thin wires,
         // fence posts, kerb edges) the highlight widens and dims instead of flickering.
@@ -617,7 +681,7 @@ float4 ps(VOut i, bool front : SV_IsFrontFace COVERAGE_OUT) : SV_Target {
         float rough = saturate(dot(dn, dn) * 8.0);
         float specp = max(exp(saturate(dot(refl, lightDir.xyz)) * lerp(10.0, 3.0, rough)) - 1, 0)
             * (1.0 - 0.9 * rough);
-        float3 spec = lightCol.rgb * 0.00006 * specp * sv.x * mat.y;
+        float3 spec = lightCol.rgb * 0.00006 * specp * sv.x * glint;
         // Grass barely shines in the game; a field's highlights read as white tips.
         if (i.sel.y < -0.5) {
             spec *= 0.1;
@@ -649,7 +713,6 @@ float4 ps(VOut i, bool front : SV_IsFrontFace COVERAGE_OUT) : SV_Target {
         // included, only as far as the first vertex colour says the sky is seen; and the
         // artificial ambient light is the interior's, not the street lights' warm glow, which
         // left rooms dark by day and orange at night.
-        bool inside = i.sel.z > 0.5;
         float sun = inside && shadowParams.x < 0.5 ? 0.0 : sh;
         float3 dirAmb = inside ? lightAmb.rgb * saturate(i.c.r) : lightAmb.rgb;
         c = diff * (dirAmb + lightCol.rgb * lf * sun) + spec * sun;
@@ -657,8 +720,20 @@ float4 ps(VOut i, bool front : SV_IsFrontFace COVERAGE_OUT) : SV_Target {
         c += ambientLight(diff, n.z, inside ? intUp : artUp, inside ? intDown : artDown,
             saturate(i.c.g));
         if (opts.z > 0.5)
-            c += localLights(i.lm, i.wp, n, diff, sv.x * mat.y * (1.0 - 0.9 * rough),
+            c += localLights(i.lm, i.wp, n, diff, sv.x * glint * (1.0 - 0.9 * rough),
                 normalize(i.wp - cam.xyz), inside);
+        // Wet ground mirrors the sky, as far as the map says the sky is seen from it.
+        if (max(wet.film, wet.puddle) > 0.0 && i.sel.y >= -0.5) {
+            float cosv = saturate(-dot(normalize(i.wp - cam.xyz), n));
+            float fres = 0.02 + 0.98 * pow(1.0 - cosv, 5.0);
+            float3 up = float3(refl.xy, abs(refl.z));
+            float amount = max(wet.film * 0.25, wet.puddle) * fres * saturate(i.c.r);
+            c = lerp(c, skyColour(normalize(up)), amount);
+        }
+        // Lightning, from where it strikes and from the clouds it lights.
+        if (stormFlash.x > 0.0)
+            c += diff * stormFlash.rgb * (0.4 + saturate(dot(n, boltDir.xyz)) * (inside ? 0.0 : 1.0))
+                * (inside ? saturate(i.c.r) * 0.5 : 1.0);
         // Emissive shaders add the unlit texture colour, as CodeWalker's do.
         if (hl.x > 0.5) c += diff;
         // Normal only decals (bevels, chips and seams over door frames, drains and kerbs) change
@@ -820,6 +895,154 @@ float4 ps(WOut i) : SV_Target {
 }
 "#;
 
+const FALLING: &str = r#"
+struct FOut {
+    float4 pos : SV_Position;
+    float2 uv : TEXCOORD0;
+    float3 wp : TEXCOORD1;
+    nointerpolation float2 kind : TEXCOORD2;
+};
+static const float2 corners[6] = {
+    float2(-1, 0), float2(1, 0), float2(1, 1), float2(-1, 0), float2(1, 1), float2(-1, 1)
+};
+float3 dropHash(uint i) {
+    uint3 v = uint3(i, i ^ 0x9E3779B9u, i * 0x85EBCA77u) * 1664525u + 1013904223u;
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    v ^= v >> 16;
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    // From the bits: fxc takes a converted integer for whole however it is scaled, and drops it
+    // from `frac`.
+    return asfloat((v >> 9) | 0x3F800000u) - 1.0;
+}
+// Rain and snow in a box that goes with the camera: what falls out of one side comes in at the
+// other. w0.xyz how far all of it has fallen, in boxes, less the camera's place; w0.w the box's
+// size in metres. w1.x half a drop's width, w1.y its length, w1.z its opacity, w1.w 1 for snow.
+FOut vs_fall(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
+    float3 h = dropHash(iid + asuint(w2.x));
+    float box = w0.w;
+    float3 p = frac(h + w0.xyz) - 0.5;
+    bool snow = w1.w > 0.5;
+    float3 at = p * box;
+    float t = stormFlash.w;
+    if (snow) at.xy += float2(sin(t * 1.3 + h.x * 40.0), cos(t * 1.1 + h.y * 40.0)) * 0.12;
+    float d = max(length(at), 0.01);
+    // Gone before the box's walls, where they would pop, and right at the eye.
+    float a = saturate(4.0 - length(p) * 8.0) * smoothstep(box * 0.04, box * 0.13, d);
+    float2 c = corners[vid];
+    // Never thinner than a pixel, but fainter instead.
+    float pixel = 2.0 * length(rayUp.xyz) * rainDir.w * d;
+    float half_ = max(w1.x * (0.7 + 0.6 * h.z), pixel * 0.5);
+    a *= min(w1.x / half_, 1.0);
+    float3 side, along;
+    if (snow) {
+        side = normalize(rayRight.xyz) * half_;
+        along = normalize(rayUp.xyz) * half_ * 2.0;
+        at -= along * 0.5;
+    } else {
+        along = -rainDir.xyz * w1.y * (0.7 + 0.6 * h.x);
+        side = safeNorm(cross(along, at), float3(1, 0, 0)) * half_;
+    }
+    FOut o;
+    o.wp = cam.xyz + at + side * c.x + along * c.y;
+    o.pos = mul(vp, float4(o.wp, 1));
+    o.uv = c;
+    o.kind = float2(a * w1.z, w1.w);
+    return o;
+}
+// The light in the air at a point: the sky's, the lightning's and the lamps' around it.
+float3 airLight(float3 wp) {
+    float3 dir = safeNorm(wp - cam.xyz, float3(1, 0, 0));
+    float3 c = skyColour(normalize(float3(dir.xy, max(dir.z, 0.15)))) + lightCol.rgb * 0.15
+        + stormFlash.rgb * 0.8;
+    if (opts.z > 0.5) {
+        int3 cell = clamp(int3(floor(wp * 0.25) - floor(cam.xyz * 0.25)) + int3(16, 16, 4),
+            0, int3(31, 31, 7));
+        uint4 lm = lightData.Load4(((cell.z * 32 + cell.y) * 32 + cell.x) * 16);
+        [unroll] for (uint w = 0; w < 4; w++) {
+            uint m = lm[w];
+            [loop] while (m != 0) {
+                uint k = w * 32 + firstbitlow(m);
+                m &= m - 1;
+                Light l = lightNumber(k);
+                float3 to = safeNorm(l.pos - wp, float3(0, 0, 1));
+                c += oneLight(l, wp, to, 1.0, 0.0, -to, false) * 0.5;
+            }
+        }
+    }
+    return c;
+}
+float4 ps_fall(FOut i) : SV_Target {
+    float a = i.kind.x;
+    if (i.kind.y > 0.5) {
+        float2 q = float2(i.uv.x, i.uv.y * 2.0 - 1.0);
+        a *= smoothstep(1.0, 0.3, dot(q, q));
+    } else {
+        a *= (1.0 - i.uv.x * i.uv.x * 0.6) * smoothstep(0.0, 0.25, i.uv.y) * smoothstep(1.0, 0.6, i.uv.y);
+    }
+    if (a < 0.002 || openAt(i.wp) < 0.5) discard;
+    float3 c = airLight(i.wp) * (i.kind.y > 0.5 ? 0.9 : 1.15);
+    return float4(sanitize(tonemap(atmosphere(c, i.wp))), saturate(a));
+}
+
+// Drops breaking on whatever lies open to the sky: w0.xy the camera's place in boxes, w0.w the
+// box's size.
+FOut vs_splash(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
+    FOut o = (FOut)0;
+    o.pos = float4(0, 0, 0, -1);
+    float3 h = dropHash(iid);
+    float t = stormFlash.w * 4.0 + h.z;
+    float age = frac(t);
+    float3 g = dropHash(iid * 7919u + ((uint)floor(t) & 0xFFFFu) * 104729u);
+    float2 p = (frac(g.xy - w0.xy) - 0.5) * w0.w;
+    float2 uv = mul(shelterVP, float4(cam.xy + p, cam.z, 1)).xy * float2(0.5, -0.5) + 0.5;
+    if (any(uv <= 0.0) || any(uv >= 1.0)) return o;
+    // The picture's depth runs straight down the way the rain falls.
+    float z = heapTex[(uint)shelter.x].Load(int3(uv * shelter.w, 0)).r;
+    if (z >= 1.0) return o;
+    // Less the casters' depth bias, in the float's own steps.
+    z = asfloat(asuint(z) - 1000u);
+    float here = mul(shelterVP, float4(cam.xy + p, cam.z, 1)).z;
+    float down = (z - here) / dot(shelterVP[2].xyz, rainDir.xyz);
+    float3 at = float3(cam.xy + p, cam.z) + rainDir.xyz * down;
+    float d = length(at - cam.xyz);
+    float size = (0.02 + 0.05 * age) * (0.7 + 0.6 * g.z);
+    float2 c = corners[vid];
+    o.wp = at + safeNorm(float3(rayRight.xy, 0), float3(1, 0, 0)) * (c.x * size)
+        + float3(0, 0, c.y * size * 1.1 + 0.015);
+    o.pos = mul(vp, float4(o.wp, 1));
+    o.uv = float2(c.x, c.y);
+    o.kind = float2((1.0 - age) * saturate(2.0 - d / (w0.w * 0.25)) * 0.5, age);
+    return o;
+}
+// A crown: a ring seen from the side, its rim thrown up in beads.
+float4 ps_splash(FOut i) : SV_Target {
+    float x = i.uv.x, y = i.uv.y;
+    float rim = lerp(0.15, 0.75, i.kind.y) * (0.55 + 0.45 * x * x);
+    float beads = 0.6 + 0.4 * sin(x * 22.0);
+    float a = exp(-abs(y - rim * beads) * 9.0) * saturate(1.0 - x * x) + exp(-y * 14.0) * 0.5
+        * saturate(1.0 - x * x);
+    a *= i.kind.x;
+    if (a < 0.01) discard;
+    return float4(sanitize(tonemap(airLight(i.wp) * 1.1)), saturate(a));
+}
+
+// Lightning: its brightness in the colour's alpha, over the frame's flash.
+struct BIn { float3 pos : POSITION; float4 col : COLOR; };
+struct BOut { float4 pos : SV_Position; float3 wp : TEXCOORD0; float4 col : COLOR; };
+BOut vs_bolt(BIn i) {
+    BOut o;
+    o.pos = mul(vp, float4(i.pos, 1));
+    o.wp = i.pos;
+    o.col = i.col;
+    return o;
+}
+float4 ps_bolt(BOut i) : SV_Target {
+    // The haze between takes of it what it takes of anything.
+    float left = saturate(atmosphere(1, i.wp).g - atmosphere(0, i.wp).g);
+    return float4(i.col.rgb * (i.col.a * w0.x * (0.35 + 0.65 * left)), 1);
+}
+"#;
+
 /// Bytes per line vertex: position and an RGBA8 colour.
 pub const LINE_STRIDE: u32 = 16;
 
@@ -848,6 +1071,10 @@ pub enum Class {
     SolidHidden,
     /// Camera-facing glows, one per instance, added to the frame.
     Sprites,
+    /// Rain, snow and splashes: quads the vertex shader makes, blended.
+    Falling,
+    /// Lightning, added to the frame.
+    Bolt,
     /// Depth only, into the scene, before the draws that shade it.
     DepthFirst,
     /// Depth only, into the scene, alpha tested.
@@ -896,6 +1123,10 @@ pub struct WorldPass {
     pub solid_hidden: ID3D12PipelineState,
     pub sprites: ID3D12PipelineState,
     pub water: ID3D12PipelineState,
+    /// Rain and snow in the air, and drops breaking on the ground.
+    pub fall: ID3D12PipelineState,
+    pub splash: ID3D12PipelineState,
+    pub bolt: ID3D12PipelineState,
     /// Water drawables: rivers, pools and foam.
     pub water_geom: ID3D12PipelineState,
     /// Shadow casters: solid, then alpha tested.
@@ -987,6 +1218,13 @@ impl WorldPass {
         let water = format!("{common}{WATER}");
         let water_vs = compile(&water, "vs", "vs_5_1")?;
         let water_ps = compile(&water, "ps", "ps_5_1")?;
+        let falling = format!("{common}{FALLING}");
+        let fall = ["vs_fall", "vs_splash", "vs_bolt"]
+            .map(|e| compile(&falling, e, "vs_5_1"))
+            .into_iter()
+            .zip(["ps_fall", "ps_splash", "ps_bolt"].map(|e| compile(&falling, e, "ps_5_1")))
+            .map(|(v, p)| Ok((v?, p?)))
+            .collect::<Result<Vec<_>>>()?;
         // The world draws multisampled into the scene; the helpers single-sampled into the
         // output after the post pass, and the shadow map has one sample.
         let p = |vs, ps, class, wire| {
@@ -1024,6 +1262,9 @@ impl WorldPass {
             solid: p(&lines_vs, &lines_ps, Class::Solid, false)?,
             solid_hidden: p(&lines_vs, &lines_ps, Class::SolidHidden, false)?,
             sprites: p(&sprites_vs, &sprites_ps, Class::Sprites, false)?,
+            fall: p(&fall[0].0, &fall[0].1, Class::Falling, false)?,
+            splash: p(&fall[1].0, &fall[1].1, Class::Falling, false)?,
+            bolt: p(&fall[2].0, &fall[2].1, Class::Bolt, false)?,
             water: pipeline(
                 device,
                 &root,
@@ -1124,7 +1365,11 @@ fn root_signature(
         },
         table(&bump_range),
         table(&spec_range),
-        table(&heap_range),
+        // Every texture, which the splashes' vertices read the map from above in.
+        D3D12_ROOT_PARAMETER {
+            ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+            ..table(&heap_range)
+        },
         D3D12_ROOT_PARAMETER {
             ParameterType: D3D12_ROOT_PARAMETER_TYPE_SRV,
             Anonymous: D3D12_ROOT_PARAMETER_0 {
@@ -1238,7 +1483,12 @@ fn pipeline(
     let coloured = coloured
         || matches!(
             class,
-            Class::Tris | Class::Water | Class::TrisOver | Class::Solid | Class::SolidHidden
+            Class::Tris
+                | Class::Water
+                | Class::Bolt
+                | Class::TrisOver
+                | Class::Solid
+                | Class::SolidHidden
         );
     let per_instance = |mut e: D3D12_INPUT_ELEMENT_DESC| {
         if class == Class::Sprites {
@@ -1251,7 +1501,7 @@ fn pipeline(
         per_instance(element(b"POSITION\0", DXGI_FORMAT_R32G32B32_FLOAT, 0)),
         per_instance(element(b"COLOR\0", DXGI_FORMAT_R8G8B8A8_UNORM, 12)),
     ];
-    let additive = class == Class::Sprites;
+    let additive = matches!(class, Class::Sprites | Class::Bolt);
     let layout = [
         element(b"POSITION\0", DXGI_FORMAT_R32G32B32_FLOAT, 0),
         element(b"NORMAL\0", DXGI_FORMAT_R8G8B8A8_SNORM, 12),
@@ -1290,6 +1540,8 @@ fn pipeline(
             | Class::Lines
             | Class::Overlay
             | Class::Sprites
+            | Class::Falling
+            | Class::Bolt
             | Class::Tris
             | Class::Water
             | Class::TrisOver
@@ -1298,7 +1550,8 @@ fn pipeline(
     // Clouds and water span kilometres and pass under or over the camera. The bias is worked out
     // from a triangle's depth slope and nearest depth, which are rounding noise or huge there:
     // for single frames it pulled whole triangles of cloud in front of the map.
-    let pulled = blending && !matches!(class, Class::Clouds | Class::Water);
+    let pulled =
+        blending && !matches!(class, Class::Clouds | Class::Water | Class::Falling | Class::Bolt);
     let factor = class == Class::SolidHidden;
     let mut blend = D3D12_BLEND_DESC::default();
     blend.RenderTarget[0] = D3D12_RENDER_TARGET_BLEND_DESC {
@@ -1401,7 +1654,11 @@ fn pipeline(
         } else {
             D3D12_INPUT_LAYOUT_DESC {
                 pInputElementDescs: layout.as_ptr(),
-                NumElements: if class == Class::Sky { 0 } else { layout.len() as u32 },
+                NumElements: if matches!(class, Class::Sky | Class::Falling) {
+                    0
+                } else {
+                    layout.len() as u32
+                },
             }
         },
         PrimitiveTopologyType: if line {

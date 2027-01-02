@@ -171,6 +171,8 @@ void main(uint2 px : SV_DispatchThreadID) {
                 if (waterTex.x != NO_TEX && waterTex.y != NO_TEX) {
                     float2 sl = ripples(wp.xy, flow, m.detail.xyz, waterTex.x, waterTex.y, w)
                         * c.c.r * saturate(1.0 - l.t / 3000.0);
+                    if (storm.x > 0 && unhindered(leave(c.p, c.ng), -rainDir.xyz, 200.0, M_SOLID))
+                        sl += rainRings(wp.xy, w);
                     c.n = normalize(float3(sl + c.n.xy, max(c.n.z, 0.05)));
                 }
                 float3 fogc = float3(0.1, 0.18, 0.25);
@@ -219,6 +221,7 @@ void main(uint2 px : SV_DispatchThreadID) {
         through *= 1 - cover;
         front = c; fronted = true; frontCover = cover;
     }
+    if (found) weather(s, width + h.t * cone, true);
 
     float depth = 0;
     float3 diffuse = 0, specular = 0, albedo = 0, specAlb = 0;

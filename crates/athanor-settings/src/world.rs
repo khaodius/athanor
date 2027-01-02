@@ -210,6 +210,32 @@ pub enum PanelTab {
     Options,
 }
 
+/// What the weather does to the world view besides its light and sky.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WeatherEffects {
+    pub on: bool,
+    /// How much rain or snow falls beside what the weather brings, 0 to 2.
+    pub amount: f32,
+    /// Wet ground with puddles while it rains.
+    pub wet_ground: bool,
+    /// Snow lying on the ground while it snows, and in the Christmas weather.
+    pub snow_cover: bool,
+    pub lightning: bool,
+}
+
+impl Default for WeatherEffects {
+    fn default() -> Self {
+        Self { on: true, amount: 1.0, wet_ground: true, snow_cover: true, lightning: true }
+    }
+}
+
+impl WeatherEffects {
+    pub fn sanitize(&mut self) {
+        self.amount = finite_or(self.amount, 1.0).clamp(0.0, 2.0);
+    }
+}
+
 /// Every world view option.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -360,6 +386,8 @@ pub struct World {
     pub skydome: bool,
     /// Height fog and the haze of distance.
     pub fog: bool,
+    /// Rain, snow and lightning, where the weather has them.
+    pub weather_effects: WeatherEffects,
     pub hd_lights: bool,
     pub lod_lights: bool,
     pub natural_ambient: bool,
@@ -483,6 +511,7 @@ impl Default for World {
             shadows: true,
             skydome: true,
             fog: true,
+            weather_effects: WeatherEffects::default(),
             hd_lights: true,
             lod_lights: true,
             natural_ambient: true,
@@ -590,6 +619,7 @@ impl World {
         self.traffic_density = finite_or(self.traffic_density, 1.0).clamp(0.1, 4.0);
         self.render_scale = finite_or(self.render_scale, 1.0).clamp(0.25, 2.0);
         self.tracing.sanitize();
+        self.weather_effects.sanitize();
         self.map_detail = finite_or(self.map_detail, 1.0).clamp(0.1, 10.0);
         self.camera_smoothing = finite_or(self.camera_smoothing, 10.0).clamp(0.0, 30.0);
         self.panel_width = finite_or(self.panel_width, d.panel_width).clamp(220.0, 640.0);

@@ -121,6 +121,11 @@ impl Timecycle {
             .or_else(|| self.weathers.first())
     }
 
+    /// What a weather makes fall and flash.
+    pub fn storm(&self, weather: &str) -> crate::storm::Storm {
+        self.weather(weather).map(|w| crate::storm::Storm::of(&w.params)).unwrap_or_default()
+    }
+
     pub fn weather_mut(&mut self, name: &str) -> Option<&mut WeatherType> {
         self.generation += 1;
         self.weathers.iter_mut().find(|w| w.name.eq_ignore_ascii_case(name))

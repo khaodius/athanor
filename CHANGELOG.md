@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- World view: rain, snow and lightning, as much as each weather has in `weather.xml`. Drops and
+  flakes fall with the wind and stop at roofs, splash, wet the ground and gather in puddles with
+  rings; snow lies on the ground, in XMAS too; thunderstorms flash and show bolts. Both renderers
+  have all of it, and path traced puddles reflect the map. Options, Weather turns each off and
+  sets how much falls; `ath graphics --weather amount=1.5` does too. Traffic drives with its lamps
+  on in it.
 - World view: traffic (Options, Show traffic). The game's own vehicles drive the map's path nodes
   around the camera: they keep to their lanes and their distance, take turns at junctions, and have
   their lamps on at night, when lights run along the roads further off. Both renderers draw it, and
