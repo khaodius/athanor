@@ -693,8 +693,10 @@ float4 ps(VOut i, bool front : SV_IsFrontFace COVERAGE_OUT) : SV_Target {
 // vertex alpha say, just in front of the sky.
 VOut vs_clouds(VIn i) {
     VOut o = vs(i, 0);
-    // Just in front of the sky, which is at the far plane: 0 with reversed depth.
-    o.pos.z = o.pos.w * 0.00001;
+    // At the far plane, where only the sky is: exactly 0 with reversed depth, the depth it was
+    // cleared to. Any other depth is rounded differently across triangles that pass the camera,
+    // and lies in front of distant land.
+    o.pos.z = 0;
     return o;
 }
 float4 ps_clouds(VOut i) : SV_Target {
@@ -833,8 +835,10 @@ pub enum Class {
     Lines,
     /// Coloured lines over everything, for the widget.
     Overlay,
-    /// Translucent coloured triangles, such as water quads.
+    /// Translucent coloured triangles, such as calming quads.
     Tris,
+    /// The sea and lakes: `Tris` where they really are, not pulled forward.
+    Water,
     /// Translucent coloured triangles over everything, such as population zones.
     TrisOver,
     /// Opaque coloured triangles, such as collision meshes.
@@ -1027,7 +1031,7 @@ impl WorldPass {
                 &water_ps,
                 hdr,
                 depth,
-                Class::Tris,
+                Class::Water,
                 false,
                 samples,
             )
@@ -1232,7 +1236,10 @@ fn pipeline(
     let coloured = matches!(class, Class::Lines | Class::Overlay);
     let line = coloured || class == Class::Cable;
     let coloured = coloured
-        || matches!(class, Class::Tris | Class::TrisOver | Class::Solid | Class::SolidHidden);
+        || matches!(
+            class,
+            Class::Tris | Class::Water | Class::TrisOver | Class::Solid | Class::SolidHidden
+        );
     let per_instance = |mut e: D3D12_INPUT_ELEMENT_DESC| {
         if class == Class::Sprites {
             e.InputSlotClass = D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA;
@@ -1284,9 +1291,14 @@ fn pipeline(
             | Class::Overlay
             | Class::Sprites
             | Class::Tris
+            | Class::Water
             | Class::TrisOver
             | Class::SolidHidden
     );
+    // Clouds and water span kilometres and pass under or over the camera. The bias is worked out
+    // from a triangle's depth slope and nearest depth, which are rounding noise or huge there:
+    // for single frames it pulled whole triangles of cloud in front of the map.
+    let pulled = blending && !matches!(class, Class::Clouds | Class::Water);
     let factor = class == Class::SolidHidden;
     let mut blend = D3D12_BLEND_DESC::default();
     blend.RenderTarget[0] = D3D12_RENDER_TARGET_BLEND_DESC {
@@ -1339,7 +1351,7 @@ fn pipeline(
                 1000
             } else if class == Class::Solid {
                 64
-            } else if blending {
+            } else if pulled {
                 16
             } else if depth_first {
                 // A few steps away (reversed depth): the same surface, shaded after, always
@@ -1350,7 +1362,7 @@ fn pipeline(
             },
             SlopeScaledDepthBias: if shadow || class == Class::Solid {
                 2.0
-            } else if blending {
+            } else if pulled {
                 1.0
             } else {
                 0.

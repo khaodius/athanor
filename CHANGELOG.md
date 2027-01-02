@@ -9,6 +9,8 @@
   kilometres offshore, and the island's water stuck out past the main map's, which showed as a
   slanted cut on the horizon. Where the two files overlap the water is no longer drawn twice,
   and with Cayo Perico off the sea closes over the hole its land left.
+- World view: the map no longer flickers when the camera moves high above it. Single frames drew
+  a piece of the clouds in front of everything.
 
 ## 0.1.0 - 2027-01-01
 
