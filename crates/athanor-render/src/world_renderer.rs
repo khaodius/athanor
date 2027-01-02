@@ -251,6 +251,8 @@ struct PrepMesh {
 
 struct PrepModel {
     lods: [Option<PrepMesh>; 4],
+    /// Meshes and embedded textures that could not be made.
+    lost: usize,
     lights: Vec<athanor_world::lights::LightDef>,
     bones: Vec<([[f32; 4]; 3], Option<u16>)>,
     embedded: Vec<PrepTex>,
@@ -264,8 +266,9 @@ struct PrepModel {
 
 enum Pending {
     Model(u32, Box<PrepModel>),
-    /// A dictionary's textures, with the top mips left out of them.
-    Textures(u32, u8, Vec<PrepTex>),
+    /// A dictionary's textures, with the top mips left out of them, and how many more it has
+    /// that could not be made.
+    Textures(u32, u8, Vec<PrepTex>, usize),
     /// A preparation that failed, which only counts as done.
     Failed,
     /// A grass batch's instances, by map file and batch index.
@@ -379,7 +382,7 @@ impl Pending {
                 m.lods.iter().flatten().map(|l| l.buf.bytes()).sum::<u64>()
                     + m.embedded.iter().map(|t| t.tex.bytes()).sum::<u64>()
             }
-            Self::Textures(_, _, l) => l.iter().map(|t| t.tex.bytes()).sum(),
+            Self::Textures(_, _, l, _) => l.iter().map(|t| t.tex.bytes()).sum(),
             Self::Failed => 0,
             Self::Grass(_, b, ..) => b.bytes(),
         }
@@ -392,7 +395,7 @@ impl Pending {
                 m.lods.iter().flatten().map(|l| l.buf.alloc_bytes()).sum::<u64>()
                     + m.embedded.iter().map(|t| t.tex.alloc_bytes()).sum::<u64>()
             }
-            Self::Textures(_, _, l) => l.iter().map(|t| t.tex.alloc_bytes()).sum(),
+            Self::Textures(_, _, l, _) => l.iter().map(|t| t.tex.alloc_bytes()).sum(),
             Self::Failed => 0,
             Self::Grass(_, b, ..) => b.alloc_bytes(),
         }
@@ -440,7 +443,18 @@ fn prep_texture(device: &ID3D12Device, hash: u32, t: &TextureData, skip: u8) -> 
         })
         .collect();
     let format = DXGI_FORMAT(t.dxgi as i32);
-    let tex = PreparedTexture::new(device, format, t.width >> s, t.height >> s, &mips).ok()?;
+    let tex = PreparedTexture::new(device, format, t.width >> s, t.height >> s, &mips)
+        .inspect_err(|e| {
+            log::warn!(
+                target: "athanor::stream",
+                "texture {hash:#010x} could not be made ({}x{}, {} mips, format {}): {e}",
+                t.width >> s,
+                t.height >> s,
+                mips.len(),
+                t.dxgi
+            );
+        })
+        .ok()?;
     // Counted as the video memory it takes: small textures still take a 64 KB page.
     let bytes = tex.alloc_bytes() as usize;
     let solid = always_solid(t);
@@ -484,19 +498,23 @@ fn prep_mesh(device: &ID3D12Device, m: &Mesh) -> Option<PrepMesh> {
 
 fn prep_model(device: &ID3D12Device, m: &ModelData) -> PrepModel {
     let mut lods: [Option<PrepMesh>; 4] = [None, None, None, None];
-    let mut bytes = 0;
+    let (mut bytes, mut lost) = (0, 0);
     for (i, mesh) in m.lods.iter().enumerate() {
         if let Some(mesh) = mesh {
             lods[i] = prep_mesh(device, mesh);
+            lost += lods[i].is_none() as usize;
             // The video memory taken, a 64 KB page at least per buffer.
             bytes += lods[i].as_ref().map_or(0, |l| l.buf.alloc_bytes() as usize);
         }
     }
+    let embedded: Vec<PrepTex> =
+        m.embedded.iter().filter_map(|(h, t)| prep_texture(device, *h, t, 0)).collect();
     PrepModel {
         lods,
+        lost: lost + m.embedded.len() - embedded.len(),
         lights: m.lights.clone(),
         bones: m.bones.clone(),
-        embedded: m.embedded.iter().filter_map(|(h, t)| prep_texture(device, *h, t, 0)).collect(),
+        embedded,
         sd: m.sd_chain.clone(),
         hd: m.hd_chain.clone(),
         hd_dist: m.hd_dist,
@@ -1280,6 +1298,38 @@ fn mip_skip(d: f32, full: f32) -> u8 {
 }
 
 const MAX_MIP_SKIP: u8 = 3;
+
+/// A load that came back short, to be asked for again.
+#[derive(Debug, Clone, Copy)]
+struct Retry {
+    tries: u8,
+    at: std::time::Instant,
+}
+
+impl Retry {
+    /// A file that stays broken is left alone after this many tries.
+    const MOST: u8 = 8;
+
+    /// Waits a second after the first failure, then twice as long after each.
+    fn after(was: Option<Self>, now: std::time::Instant) -> Self {
+        let tries = was.map_or(0, |r| r.tries.saturating_add(1)).min(Self::MOST);
+        Self { tries, at: now + std::time::Duration::from_secs(1 << tries) }
+    }
+
+    fn due(self, now: std::time::Instant) -> bool {
+        self.tries < Self::MOST && now >= self.at
+    }
+}
+
+/// Notes how a load came out: one that came back short is due again later.
+fn note_load(map: &mut HashMap<u32, Retry>, key: u32, short: bool) {
+    if short {
+        let r = Retry::after(map.get(&key).copied(), std::time::Instant::now());
+        map.insert(key, r);
+    } else if !map.is_empty() {
+        map.remove(&key);
+    }
+}
 /// See [`WorldRenderer::mip_distance`].
 pub const DEFAULT_MIP_DISTANCE: f32 = 48.;
 /// The smallest a texture's top mip becomes when mips are left out.
@@ -1683,6 +1733,13 @@ pub struct WorldRenderer {
     /// Models and dictionaries loaded at least once, to count those asked for again.
     loaded_models: athanor_game::HashSet<u32>,
     loaded_txds: athanor_game::HashSet<u32>,
+    /// Models and dictionaries of which something could not be read or made. Kept as if whole,
+    /// what they lack drew white for the rest of the session.
+    lost_models: HashMap<u32, Retry>,
+    lost_txds: HashMap<u32, Retry>,
+    /// Archetypes the log already names as drawn without one of their textures.
+    untextured: athanor_game::HashSet<u32>,
+    audit_at: std::time::Instant,
     /// The adapter's use and Windows' budget for the process at the last fit.
     vram: (u64, u64),
     vram_warned: std::time::Instant,
@@ -2501,6 +2558,10 @@ impl WorldRenderer {
             slog_at: std::time::Instant::now(),
             loaded_models: Default::default(),
             loaded_txds: Default::default(),
+            lost_models: HashMap::default(),
+            lost_txds: HashMap::default(),
+            untextured: Default::default(),
+            audit_at: std::time::Instant::now(),
             vram: (0, 0),
             vram_warned: std::time::Instant::now() - std::time::Duration::from_secs(60),
             device: SharedDevice(device.clone()),
@@ -5419,12 +5480,23 @@ impl WorldRenderer {
                     let (tx, dev) = (self.prep_tx.clone(), self.device.clone());
                     self.preparing += 1;
                     prep_pool().spawn(move || {
-                        let v = l
+                        let v: Vec<PrepTex> = l
                             .iter()
                             .filter_map(|(h, t)| prep_texture(&dev.0, *h, t, skip))
                             .collect();
-                        let _ = tx.send(Pending::Textures(t, skip, v));
+                        let lost = l.len() - v.len();
+                        let _ = tx.send(Pending::Textures(t, skip, v, lost));
                     });
+                }
+                // As an empty one: what it has loaded already stays.
+                Loaded::TxdFailed(t) => {
+                    let skip = match self.txds.get(&t) {
+                        Some(TxdState::Requested(s)) => *s,
+                        Some(TxdState::Loaded(u)) => u.skip,
+                        None => continue,
+                    };
+                    self.preparing += 1;
+                    let _ = self.prep_tx.send(Pending::Textures(t, skip, Vec::new(), 1));
                 }
                 Loaded::Collision(name, mesh) => {
                     let base = mesh.unwrap_or_default();
@@ -5495,6 +5567,7 @@ impl WorldRenderer {
                     self.slog.up_models += 1;
                     self.loaded_models.insert(a);
                     let m = *m;
+                    let mut lost = m.lost;
                     let mut g = GpuModel {
                         lods: [None, None, None, None],
                         lights: m.lights,
@@ -5542,8 +5615,11 @@ impl WorldRenderer {
                         if let Some(t) = self.make_texture(device, &copy, t) {
                             g.bytes += t.bytes;
                             g.embedded.push((h, t));
+                        } else {
+                            lost += 1;
                         }
                     }
+                    note_load(&mut self.lost_models, a, lost > 0);
                     self.model_bytes += g.bytes;
                     // A model loaded twice (asked for again while the first was on its way)
                     // replaces the first, which the frame before may still draw.
@@ -5583,7 +5659,7 @@ impl WorldRenderer {
                     }
                 }
                 Pending::Failed => {}
-                Pending::Textures(txd, skip, l) => {
+                Pending::Textures(txd, skip, l, mut lost) => {
                     if !self.txds.contains_key(&txd) {
                         // Freed while it was prepared; never copied, so it goes at once.
                         continue;
@@ -5622,7 +5698,10 @@ impl WorldRenderer {
                     let p = (self.frame % 2) as usize;
                     for t in l {
                         let key = tex_key(txd, t.hash);
-                        let Some(t) = self.make_texture(device, &copy, t) else { continue };
+                        let Some(t) = self.make_texture(device, &copy, t) else {
+                            lost += 1;
+                            continue;
+                        };
                         u.bytes += t.bytes;
                         self.texture_bytes += t.bytes;
                         if let Some(old) = self.textures.insert(key, t) {
@@ -5633,6 +5712,7 @@ impl WorldRenderer {
                         }
                     }
                     self.txds.insert(txd, TxdState::Loaded(u));
+                    note_load(&mut self.lost_txds, txd, lost > 0);
                 }
             }
         }
@@ -5859,6 +5939,110 @@ impl WorldRenderer {
                 u.again = Some(w);
                 self.streamer.request_txd(t);
                 self.slog.req_remip += 1;
+            }
+        }
+    }
+
+    /// Asks again for the models and dictionaries in use that came back short; what they have
+    /// draws until then.
+    fn retry_lost(&mut self, room: bool) {
+        if !room || (self.lost_models.is_empty() && self.lost_txds.is_empty()) {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let (frame, recent) = (self.frame, self.frames_for(0.5));
+        // What was freed is asked for as anything else is, and noted again if it fails.
+        self.lost_models.retain(|a, _| self.models.contains_key(a));
+        self.lost_txds.retain(|t, _| self.txds.contains_key(t));
+        for (&a, r) in &mut self.lost_models {
+            if !r.due(now) || !self.streamer.can_spawn() {
+                continue;
+            }
+            if let Some(ModelSlot::Ready(_, used)) = self.models.get(&a)
+                && frame - used <= recent
+            {
+                // Not due again before this try is back.
+                r.at = now + std::time::Duration::from_secs(60);
+                self.streamer.request_model(a);
+            }
+        }
+        for (&t, r) in &mut self.lost_txds {
+            if !r.due(now) || !self.streamer.can_spawn() {
+                continue;
+            }
+            if let Some(TxdState::Loaded(u)) = self.txds.get_mut(&t)
+                && u.again.is_none()
+                && (frame - u.used <= recent || RESIDENT.contains(&t))
+            {
+                r.at = now + std::time::Duration::from_secs(60);
+                u.again = Some(u.skip);
+                self.streamer.request_txd(t);
+            }
+        }
+    }
+
+    /// Names in the log, once each, the models drawn without one of their colour textures though
+    /// every dictionary it could be in has loaded, with what those dictionaries hold.
+    fn audit_textures(&mut self) {
+        const MOST: usize = 400;
+        if self.audit_at.elapsed().as_secs() < 3 || self.untextured.len() >= MOST {
+            return;
+        }
+        self.audit_at = std::time::Instant::now();
+        let ro = TexRead {
+            textures: &self.textures,
+            txds: &self.txds,
+            globals: &self.globals,
+            hd: false,
+        };
+        let mut want = Vec::new();
+        for run in self.items.chunk_by(|a, b| a.archetype == b.archetype) {
+            let a = run[0].archetype;
+            let Some(ModelSlot::Ready(g, _)) = self.models.get(&a) else { continue };
+            if self.untextured.contains(&a)
+                || !g.sd.iter().all(|t| matches!(self.txds.get(t), Some(TxdState::Loaded(_))))
+            {
+                continue;
+            }
+            let Some(mesh) = g.mesh_for(run[0].distance) else { continue };
+            let mut missing: Vec<u32> = mesh
+                .parts
+                .iter()
+                .filter(|p| p.water == Water::None)
+                .flat_map(|p| {
+                    let terrain = p.terrain != TerrainBlend::None;
+                    let one = if terrain { None } else { p.diffuse };
+                    let layers = if terrain { p.layers } else { [None; 4] };
+                    one.into_iter().chain(layers.into_iter().flatten())
+                })
+                .filter(|&d| ro.resolve(g, d, 0., &mut want).is_none())
+                .map(|d| d.hash)
+                .collect();
+            if missing.is_empty() {
+                continue;
+            }
+            missing.sort_unstable();
+            missing.dedup();
+            self.untextured.insert(a);
+            let fs = &self.streamer.assets.fs;
+            let name = |h: u32| fs.name_of(h).map_or_else(|| format!("{h:#010x}"), str::to_owned);
+            let sd: Vec<String> =
+                g.sd.iter()
+                    .map(|&t| {
+                        let n = self.textures.keys().filter(|k| (**k >> 32) as u32 == t).count();
+                        format!("{} ({n})", name(t))
+                    })
+                    .collect();
+            log::warn!(
+                target: "athanor::stream",
+                "{} drawn without {} of its textures: {missing:08x?}; {} embedded, dictionaries and the textures loaded from them: [{}]",
+                name(a),
+                missing.len(),
+                g.embedded.len(),
+                sd.join(", ")
+            );
+            if self.untextured.len() >= MOST {
+                break;
             }
         }
     }
@@ -7803,6 +7987,7 @@ impl WorldRenderer {
             }
         }
         self.retune_txds(room);
+        self.retry_lost(room);
 
         self.spare = std::mem::replace(&mut self.items, items);
         let ms = |a: std::time::Instant, b: std::time::Instant| (b - a).as_secs_f32() * 1000.;
@@ -7843,6 +8028,7 @@ impl WorldRenderer {
         self.slog.frames += 1;
         if self.slog_at.elapsed().as_millis() >= 1000 {
             self.write_stream_log();
+            self.audit_textures();
         }
         Ok(made)
     }
@@ -7997,5 +8183,30 @@ mod depth_first_tests {
         assert!(!tex(77, &[255, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
         assert!(!tex(77, &[200, 255, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
         assert!(tex(77, &[200, 255, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+    }
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+
+    #[test]
+    fn short_loads_come_back() {
+        let now = std::time::Instant::now();
+        let secs = std::time::Duration::from_secs;
+        let first = Retry::after(None, now);
+        assert!(!first.due(now) && first.due(now + secs(1)));
+        let second = Retry::after(Some(first), now);
+        assert!(!second.due(now + secs(1)) && second.due(now + secs(2)));
+        // A file that is broken for good is given up on.
+        let last = (0..20).fold(first, |r, _| Retry::after(Some(r), now));
+        assert!(!last.due(now + secs(1 << 20)));
+
+        let mut map = HashMap::default();
+        note_load(&mut map, 7, true);
+        note_load(&mut map, 7, true);
+        assert_eq!(map[&7].tries, 1);
+        note_load(&mut map, 7, false);
+        assert!(map.is_empty());
     }
 }

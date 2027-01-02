@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- World view: a texture or model that fails to load is asked for again, where it stayed missing for
+  the rest of the session and its surfaces drew white. The log names each failure, and each model
+  drawn without one of its textures.
+
 ## 0.1.1 - 2027-01-02
 
 - Dragging to move the camera keeps the mouse inside the view, in the world view and the model, ped

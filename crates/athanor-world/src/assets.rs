@@ -839,14 +839,37 @@ impl Assets {
 
     /// Every texture of a `.ytd`, by name hash.
     pub fn load_txd(&self, txd: u32) -> Vec<(u32, TextureData)> {
-        let Some(f) = self.fs.find(txd, FileKind::Ytd) else { return Vec::new() };
-        let Some(res) = self.fs.resource(f) else { return Vec::new() };
-        TextureDictionary::from_ytd(&res)
-            .textures()
-            .filter_map(|t| {
-                Some((t.name_hash(), TextureData::from_texture(&t, self.options.max_texture)?))
-            })
-            .collect()
+        self.try_load_txd(txd).unwrap_or_default()
+    }
+
+    /// A dictionary's textures: empty when the game has no such file, `None` when it has one
+    /// that could not be read, which another try may.
+    pub fn try_load_txd(&self, txd: u32) -> Option<Vec<(u32, TextureData)>> {
+        let Some(f) = self.fs.find(txd, FileKind::Ytd) else { return Some(Vec::new()) };
+        let Some(res) = self.fs.resource(f) else {
+            log::warn!(
+                target: "athanor::stream",
+                "texture dictionary {} could not be read",
+                self.fs.path(f)
+            );
+            return None;
+        };
+        let mut out = Vec::new();
+        for t in TextureDictionary::from_ytd(&res).textures() {
+            match TextureData::from_texture(&t, self.options.max_texture) {
+                Some(d) => out.push((t.name_hash(), d)),
+                None => log::warn!(
+                    target: "athanor::stream",
+                    "texture {:#010x} of {} cannot be drawn: {:?}, {}x{}",
+                    t.name_hash(),
+                    self.fs.path(f),
+                    t.format(),
+                    t.width(),
+                    t.height()
+                ),
+            }
+        }
+        Some(out)
     }
 }
 

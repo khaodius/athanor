@@ -389,6 +389,8 @@ pub enum Loaded {
     ),
     Model(u32, Option<std::sync::Arc<ModelData>>),
     Txd(u32, crate::ramcache::Txd),
+    /// A dictionary whose file is there but could not be read.
+    TxdFailed(u32),
 }
 
 /// An entity of a loaded map file: the map's index in [`athanor_game::WorldIndex::ymaps`] and the
@@ -1029,7 +1031,9 @@ impl Streamer {
             if let Some(Entry::Txd(l)) = a.ram.get(txd_key(txd)) {
                 return Loaded::Txd(txd, l);
             }
-            let l = std::sync::Arc::new(a.load_txd(txd));
+            // A failed read is not kept: the next try reads the file again.
+            let Some(l) = a.try_load_txd(txd) else { return Loaded::TxdFailed(txd) };
+            let l = std::sync::Arc::new(l);
             let bytes = l.iter().map(|(_, t)| t.byte_size()).sum();
             a.ram.put(txd_key(txd), Entry::Txd(l.clone()), bytes, generation);
             Loaded::Txd(txd, l)
