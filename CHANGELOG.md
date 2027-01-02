@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- World view: the sea reaches the horizon. It stopped where the game's water files do, a few
+  kilometres offshore, and the island's water stuck out past the main map's, which showed as a
+  slanted cut on the horizon. Where the two files overlap the water is no longer drawn twice.
+
 ## 0.1.0 - 2027-01-01
 
 - A setup program: installs for your account without administrator rights, adds a Start menu entry,

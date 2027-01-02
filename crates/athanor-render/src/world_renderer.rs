@@ -6120,10 +6120,7 @@ impl WorldRenderer {
             && let Some(w) = self.streamer.water.clone()
         {
             self.water_built = self.streamer.water_version;
-            let mut v = Vec::with_capacity(w.quads.len() * 6);
-            for q in w.quads.iter().filter(|q| !q.invisible) {
-                v.extend(water_quad_triangles(q));
-            }
+            let v: Vec<_> = w.surface().iter().flat_map(water_quad_triangles).collect();
             log::info!("water: {} quads, {} drawn", w.quads.len(), v.len() / 6);
             self.water_mesh = Some(self.line_mesh(device, list, &v)?);
         }
