@@ -824,8 +824,9 @@ fn convert_inner(
                 .is_some_and(|s| s.file_hash() == CABLE);
             let prim = if cable { 2 } else { 3 };
             let count = (idx.len() / 2).min(g.index_count()) / prim * prim;
-            mesh.indices
-                .extend(idx.chunks_exact(2).take(count).map(|b| u16::from_le_bytes([b[0], b[1]])));
+            mesh.indices.extend(
+                idx.as_chunks::<2>().0.iter().take(count).map(|b| u16::from_le_bytes([b[0], b[1]])),
+            );
             let mut part = Part {
                 first_index: first,
                 index_count: count as u32,

@@ -125,10 +125,10 @@ pub fn read_rgba(file: &[u8]) -> Result<(u32, u32, Vec<u8>), Error> {
     let rgba = match info.color_type {
         png::ColorType::Rgba => px.to_vec(),
         png::ColorType::Rgb => {
-            px.chunks_exact(3).take(n).flat_map(|p| [p[0], p[1], p[2], 255]).collect()
+            px.as_chunks::<3>().0.iter().take(n).flat_map(|p| [p[0], p[1], p[2], 255]).collect()
         }
         png::ColorType::GrayscaleAlpha => {
-            px.chunks_exact(2).take(n).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect()
+            px.as_chunks::<2>().0.iter().take(n).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect()
         }
         png::ColorType::Grayscale => px.iter().take(n).flat_map(|&g| [g, g, g, 255]).collect(),
         png::ColorType::Indexed => return Err(Error::Image("palette PNG was not expanded".into())),

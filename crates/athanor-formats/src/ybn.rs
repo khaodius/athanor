@@ -406,7 +406,9 @@ fn bytes(b: Option<Block<'_>>, len: usize) -> Option<&[u8]> {
 fn read_verts(b: Option<Block<'_>>, n: usize, q: V3, c: V3) -> Option<Vec<V3>> {
     let d = bytes(b, n * 6)?;
     Some(
-        d.chunks_exact(6)
+        d.as_chunks::<6>()
+            .0
+            .iter()
             .map(|v| {
                 let s = |k: usize| i16::from_le_bytes([v[k * 2], v[k * 2 + 1]]) as f32;
                 [s(0) * q[0] + c[0], s(1) * q[1] + c[1], s(2) * q[2] + c[2]]
@@ -419,12 +421,11 @@ impl Bvh {
     fn read(b: Block<'_>) -> Option<Bvh> {
         let head = bytes(Some(b), 128)?.to_vec();
         let cap = b.u32(0x0C) as usize;
-        let nodes = bytes(b.deref(0), cap * 16)
-            .map(|d| d.chunks_exact(16).map(|c| c.try_into().unwrap()).collect())
-            .unwrap_or_default();
+        let nodes =
+            bytes(b.deref(0), cap * 16).map(|d| d.as_chunks::<16>().0.to_vec()).unwrap_or_default();
         let tn = b.u16(0x78) as usize;
         let trees = bytes(b.deref(0x70), tn * 16)
-            .map(|d| d.chunks_exact(16).map(|c| c.try_into().unwrap()).collect())
+            .map(|d| d.as_chunks::<16>().0.to_vec())
             .unwrap_or_default();
         Some(Bvh { head, nodes, node_count: b.u32(8), trees })
     }
@@ -444,21 +445,20 @@ impl Node {
                 let verts = if vn == 0 { Vec::new() } else { read_verts(b.deref(0xB0), vn, q, c)? };
                 let sn = b.u32(0x84) as usize;
                 let shrunk = if sn > 0 { read_verts(b.deref(0x78), sn, q, c) } else { None };
-                let colours = bytes(b.deref(0xB8), vn * 4).filter(|_| vn > 0).map(|d| {
-                    d.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect()
-                });
+                let colours = bytes(b.deref(0xB8), vn * 4)
+                    .filter(|_| vn > 0)
+                    .map(|d| d.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect());
                 let polys: Vec<[u8; 16]> = if pn == 0 {
                     Vec::new()
                 } else {
-                    bytes(b.deref(0x88), pn * 16)?
-                        .chunks_exact(16)
-                        .map(|c| c.try_into().unwrap())
-                        .collect()
+                    bytes(b.deref(0x88), pn * 16)?.as_chunks::<16>().0.to_vec()
                 };
                 let mc = b.u8(0x120) as usize;
                 let table: Vec<Material> = bytes(b.deref(0xF0), mc * 8)
                     .map(|d| {
-                        d.chunks_exact(8)
+                        d.as_chunks::<8>()
+                            .0
+                            .iter()
                             .map(|m| Material {
                                 data1: u32::from_le_bytes(m[0..4].try_into().unwrap()),
                                 data2: u32::from_le_bytes(m[4..8].try_into().unwrap()),
@@ -475,11 +475,7 @@ impl Node {
                     .collect();
                 let cc = b.u8(0x121) as usize;
                 let mat_colours = bytes(b.deref(0xF8), cc * 4)
-                    .map(|d| {
-                        d.chunks_exact(4)
-                            .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
-                            .collect()
-                    })
+                    .map(|d| d.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect())
                     .unwrap_or_default();
                 let octants = b.deref(0xC0).and_then(|o| {
                     let list = b.deref(0xC8)?;

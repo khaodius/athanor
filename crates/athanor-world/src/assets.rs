@@ -593,7 +593,9 @@ impl Assets {
         let dl = m.distant_lod_lights();
         let pos = dl.array_bytes(8, 12);
         let distant_lights = pos
-            .chunks_exact(12)
+            .as_chunks::<12>()
+            .0
+            .iter()
             .zip(dl.u32s(24))
             .map(|(p, c)| {
                 let f = |i: usize| f32::from_le_bytes(p[i..i + 4].try_into().unwrap());

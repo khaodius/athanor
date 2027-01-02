@@ -474,7 +474,9 @@ pub fn generate(
                 let world: Vec<[[f32; 3]; 3]> = m
                     .mesh
                     .corners
-                    .chunks_exact(3)
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
                     .zip(&m.mesh.materials)
                     .filter(|(_, mat)| m.materials.get(**mat as usize).is_some_and(|x| x.opaque))
                     .map(|(c, _)| {

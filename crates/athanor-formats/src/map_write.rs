@@ -323,7 +323,9 @@ pub fn read_lod_lights(distant: &MapData<'_>, lod: Option<&MapData<'_>>) -> Vec<
         b.get(i..i + 4).map_or(0., |x| f32::from_le_bytes(x.try_into().unwrap()))
     };
     let mut out: Vec<LodLightFields> = pos
-        .chunks_exact(12)
+        .as_chunks::<12>()
+        .0
+        .iter()
         .enumerate()
         .map(|(i, p)| LodLightFields {
             position: [f32_at(p, 0), f32_at(p, 4), f32_at(p, 8)],
@@ -434,7 +436,7 @@ impl GrassBatchFields {
 /// Writes `rage::fwInstancedMapData`'s grass list over `inst` (its 48 bytes).
 fn write_grass(w: &mut MetaWriter, inst: &mut [u8], g: &[GrassBatchFields]) {
     let mut arr = vec![0u8; g.len() * 96];
-    for (b, d) in g.iter().zip(arr.chunks_exact_mut(96)) {
+    for (b, d) in g.iter().zip(arr.as_chunks_mut::<96>().0.iter_mut()) {
         b.write(w, d);
     }
     let p = if g.is_empty() { 0 } else { w.add(GRASS_BATCH, &arr) };
@@ -461,7 +463,9 @@ impl OccludeModelFields {
         let vertices = data
             .get(..vbytes.min(data.len()))
             .unwrap_or(&[])
-            .chunks_exact(12)
+            .as_chunks::<12>()
+            .0
+            .iter()
             .map(|c| {
                 let f = |i: usize| f32::from_le_bytes(c[i..i + 4].try_into().unwrap());
                 [f(0), f(4), f(8)]
@@ -475,7 +479,7 @@ impl OccludeModelFields {
     /// The triangles' corners.
     pub fn triangles(&self) -> Vec<[[f32; 3]; 3]> {
         let v = |i: u8| self.vertices.get(i as usize).copied().unwrap_or_default();
-        self.indices.chunks_exact(3).map(|t| [v(t[0]), v(t[1]), v(t[2])]).collect()
+        self.indices.as_chunks::<3>().0.iter().map(|t| [v(t[0]), v(t[1]), v(t[2])]).collect()
     }
 
     /// Builds one from triangles, sharing equal corners, as CodeWalker does; corners past the

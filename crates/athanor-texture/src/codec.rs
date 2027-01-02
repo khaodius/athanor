@@ -104,7 +104,9 @@ pub fn decode(f: Format, w: u32, h: u32, data: &[u8]) -> Result<Vec<u8>, Error> 
         }
         Format::A8B8G8R8 => out.copy_from_slice(&data[..n * 4]),
         Format::A1R5G5B5 => {
-            for (d, s) in out.chunks_exact_mut(4).zip(data[..n * 2].chunks_exact(2)) {
+            for (d, s) in
+                out.as_chunks_mut::<4>().0.iter_mut().zip(data[..n * 2].as_chunks::<2>().0.iter())
+            {
                 let c = u16::from_le_bytes([s[0], s[1]]);
                 let x5 = |v: u16| ((v & 31) as u32 * 255 / 31) as u8;
                 d.copy_from_slice(&[
@@ -116,12 +118,12 @@ pub fn decode(f: Format, w: u32, h: u32, data: &[u8]) -> Result<Vec<u8>, Error> 
             }
         }
         Format::A8 => {
-            for (d, &a) in out.chunks_exact_mut(4).zip(&data[..n]) {
+            for (d, &a) in out.as_chunks_mut::<4>().0.iter_mut().zip(&data[..n]) {
                 d.copy_from_slice(&[255, 255, 255, a]);
             }
         }
         Format::L8 => {
-            for (d, &l) in out.chunks_exact_mut(4).zip(&data[..n]) {
+            for (d, &l) in out.as_chunks_mut::<4>().0.iter_mut().zip(&data[..n]) {
                 d.copy_from_slice(&[l, l, l, 255]);
             }
         }
@@ -177,12 +179,12 @@ fn pad4(rgba: &[u8], w: usize, h: usize) -> (std::borrow::Cow<'_, [u8]>, usize, 
 
 /// Whether any pixel is not fully opaque.
 pub fn has_alpha(rgba: &[u8]) -> bool {
-    rgba.par_chunks(4096).any(|c| c.chunks_exact(4).any(|p| p[3] != 255))
+    rgba.par_chunks(4096).any(|c| c.as_chunks::<4>().0.iter().any(|p| p[3] != 255))
 }
 
 /// Whether any pixel is neither fully opaque nor fully clear, which BC1's one-bit alpha loses.
 pub fn has_soft_alpha(rgba: &[u8]) -> bool {
-    rgba.par_chunks(4096).any(|c| c.chunks_exact(4).any(|p| p[3] != 255 && p[3] != 0))
+    rgba.par_chunks(4096).any(|c| c.as_chunks::<4>().0.iter().any(|p| p[3] != 255 && p[3] != 0))
 }
 
 /// One mip from RGBA8 to `f`.
@@ -213,16 +215,18 @@ pub fn encode(rgba: &[u8], w: u32, h: u32, f: Format, q: Quality) -> Result<Vec<
         Format::A8B8G8R8 => rgba.to_vec(),
         Format::A1R5G5B5 => {
             let mut out = Vec::with_capacity(n * 2);
-            for p in rgba.chunks_exact(4) {
+            for p in rgba.as_chunks::<4>().0 {
                 let t = |v: u8| (v as u16 * 31 + 127) / 255;
                 let c = (t(p[0]) << 10) | (t(p[1]) << 5) | t(p[2]) | (((p[3] >= 128) as u16) << 15);
                 out.extend_from_slice(&c.to_le_bytes());
             }
             out
         }
-        Format::A8 => rgba.chunks_exact(4).map(|p| p[3]).collect(),
+        Format::A8 => rgba.as_chunks::<4>().0.iter().map(|p| p[3]).collect(),
         Format::L8 => rgba
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| ((p[0] as u32 * 77 + p[1] as u32 * 150 + p[2] as u32 * 29 + 128) >> 8) as u8)
             .collect(),
         f => return Err(Error::Format(f)),
@@ -264,7 +268,7 @@ fn encode_blocks(rgba: &[u8], w: usize, h: usize, f: Format, q: Quality) -> Resu
             Format::Bc7 => it::bc7::compress_blocks_into(&bc7, &s, dst),
             Format::Dxt3 => dxt3_band(src, w, rows, dst),
             Format::Ati1 => {
-                let r: Vec<u8> = src.chunks_exact(4).map(|p| p[0]).collect();
+                let r: Vec<u8> = src.as_chunks::<4>().0.iter().map(|p| p[0]).collect();
                 let s = it::RSurface {
                     data: &r,
                     width: w as u32,
@@ -274,7 +278,8 @@ fn encode_blocks(rgba: &[u8], w: usize, h: usize, f: Format, q: Quality) -> Resu
                 it::bc4::compress_blocks_into(&s, dst);
             }
             Format::Ati2 => {
-                let rg: Vec<u8> = src.chunks_exact(4).flat_map(|p| [p[0], p[1]]).collect();
+                let rg: Vec<u8> =
+                    src.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1]]).collect();
                 let s = it::RgSurface {
                     data: &rg,
                     width: w as u32,
@@ -294,7 +299,8 @@ fn encode_blocks(rgba: &[u8], w: usize, h: usize, f: Format, q: Quality) -> Resu
 /// BC2, so the colour comes from BC1 forced into its four-colour mode by making alpha opaque.
 fn dxt3_band(src: &[u8], w: usize, rows: usize, dst: &mut [u8]) {
     use intel_tex_2 as it;
-    let opaque: Vec<u8> = src.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+    let opaque: Vec<u8> =
+        src.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
     let bw = w / 4;
     let mut colour = vec![0u8; bw * (rows / 4) * 8];
     let s = it::RgbaSurface {

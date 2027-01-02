@@ -50,7 +50,7 @@ impl SolidTrees {
 
 fn tree_of(mesh: &[LineVertex]) -> TriTree {
     let v = |x: &LineVertex| Vec3::from_array(x.position);
-    TriTree::new(mesh.chunks_exact(3).map(|t| [v(&t[0]), v(&t[1]), v(&t[2])]).collect())
+    TriTree::new(mesh.as_chunks::<3>().0.iter().map(|t| [v(&t[0]), v(&t[1]), v(&t[2])]).collect())
 }
 
 /// A placed model's collision that a vertical line may cross.

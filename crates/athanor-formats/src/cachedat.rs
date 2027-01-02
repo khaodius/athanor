@@ -37,7 +37,7 @@ pub fn bounds_store(data: &[u8]) -> Vec<BoundsItem> {
                     let len = u32_at(data, body) as usize;
                     if line == b"BoundsStore" {
                         let recs = data.get(body + 4..body + 4 + len).unwrap_or(&[]);
-                        for r in recs.chunks_exact(32) {
+                        for r in recs.as_chunks::<32>().0.iter() {
                             out.push(BoundsItem {
                                 name: u32_at(r, 0),
                                 min: [f32_at(r, 4), f32_at(r, 8), f32_at(r, 12)],

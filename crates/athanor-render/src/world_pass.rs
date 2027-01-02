@@ -1620,7 +1620,7 @@ mod tests {
             let bytes: Vec<u8> = (0..64 * 64u32)
                 .flat_map(|i| {
                     let (x, y) = (i % 64, i / 64);
-                    [200, (x * 4) as u8, (y * 4) as u8, ((x * 37 ^ y * 21) & 255) as u8]
+                    [200, (x * 4) as u8, (y * 4) as u8, (((x * 37) ^ (y * 21)) & 255) as u8]
                 })
                 .collect();
             let r = upload_texture(

@@ -101,7 +101,7 @@ fn build(assets: &Assets, archetype: u32) -> Option<Arc<TriTree>> {
     for p in &mesh.parts {
         let (a, n) = (p.first_index as usize, p.index_count as usize);
         let Some(ix) = mesh.indices.get(a..a + n) else { continue };
-        for t in ix.chunks_exact(3) {
+        for t in ix.as_chunks::<3>().0.iter() {
             let v = |k: usize| {
                 mesh.vertices
                     .get(p.base_vertex as usize + t[k] as usize)

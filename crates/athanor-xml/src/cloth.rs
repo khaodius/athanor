@@ -30,19 +30,21 @@ fn simple<'r>(b: Block<'r>, at: usize, size: usize) -> Option<&'r [u8]> {
 }
 
 fn floats(s: &[u8]) -> Vec<f32> {
-    s.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect()
+    s.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect()
 }
 
 fn u32s(s: &[u8]) -> Vec<u32> {
-    s.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect()
+    s.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect()
 }
 
 fn u16s(s: &[u8]) -> Vec<u16> {
-    s.chunks_exact(2).map(|c| u16::from_le_bytes(c.try_into().unwrap())).collect()
+    s.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect()
 }
 
 fn vec4s(s: &[u8]) -> Vec<[f32; 4]> {
-    s.chunks_exact(16)
+    s.as_chunks::<16>()
+        .0
+        .iter()
         .map(|c| {
             std::array::from_fn(|i| f32::from_le_bytes(c[i * 4..i * 4 + 4].try_into().unwrap()))
         })
@@ -135,7 +137,7 @@ fn write_morph(x: &mut Xml, n: usize, m: Block<'_>) {
 fn write_constraints(x: &mut Xml, n: usize, v: Block<'_>, at: usize, tag: &str) {
     let Some(s) = simple(v, at, 16) else { return };
     x.open(n, tag);
-    for c in s.chunks_exact(16) {
+    for c in s.as_chunks::<16>().0.iter() {
         let u16_ = |o: usize| u16::from_le_bytes([c[o], c[o + 1]]);
         let f = |o: usize| f32::from_le_bytes(c[o..o + 4].try_into().unwrap());
         x.open(n + 1, "Item");

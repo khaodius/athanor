@@ -204,8 +204,7 @@ pub fn xxtea_decrypt(data: &mut [u8], key: &[u32; 4]) {
     if n < 2 {
         return;
     }
-    let mut v: Vec<u32> =
-        data.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
+    let mut v: Vec<u32> = data.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect();
     let rounds = 6 + 52 / n as u32;
     let mut sum = DELTA.wrapping_mul(rounds);
     let mut y = v[0];
@@ -220,7 +219,7 @@ pub fn xxtea_decrypt(data: &mut [u8], key: &[u32; 4]) {
         }
         sum = sum.wrapping_sub(DELTA);
     }
-    for (c, w) in data.chunks_exact_mut(4).zip(&v) {
+    for (c, w) in data.as_chunks_mut::<4>().0.iter_mut().zip(&v) {
         c.copy_from_slice(&w.to_le_bytes());
     }
 }
@@ -231,8 +230,7 @@ pub fn xxtea_encrypt(data: &mut [u8], key: &[u32; 4]) {
     if n < 2 {
         return;
     }
-    let mut v: Vec<u32> =
-        data.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
+    let mut v: Vec<u32> = data.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect();
     let mut rounds = 6 + 52 / n;
     let mut sum = 0u32;
     let mut z = v[n - 1];
@@ -248,7 +246,7 @@ pub fn xxtea_encrypt(data: &mut [u8], key: &[u32; 4]) {
         }
         rounds -= 1;
     }
-    for (c, w) in data.chunks_exact_mut(4).zip(&v) {
+    for (c, w) in data.as_chunks_mut::<4>().0.iter_mut().zip(&v) {
         c.copy_from_slice(&w.to_le_bytes());
     }
 }
@@ -482,7 +480,12 @@ impl<'a> Awc<'a> {
                 } else {
                     usize::MAX
                 });
-                Ok(raw[..n * 2].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect())
+                Ok(raw[..n * 2]
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| i16::from_le_bytes([c[0], c[1]]))
+                    .collect())
             }
             Codec::Adpcm => Ok(decode_adpcm(&raw, s.samples as usize)),
             Codec::Other(o) => Err(AwcError::Codec(o)),

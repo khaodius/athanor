@@ -548,7 +548,9 @@ impl Ground {
             }
         };
         let tris: Vec<[crate::math::Vec3; 3]> = verts
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|t| {
                 let v = |k: usize| crate::math::Vec3::from_array(t[k].position) + shift;
                 [v(0), v(1), v(2)]
@@ -1234,8 +1236,11 @@ pub fn surfaces_inside(res: &Resource<'_>, shift: [f32; 3], b: &EntityBox) -> u3
 
 /// [`surfaces_inside`] for drawn triangles, as an edited collision file is held.
 pub fn triangles_inside(tris: &[LineVertex], b: &EntityBox) -> u32 {
-    tris.chunks_exact(3).filter(|t| b.holds(&[t[0].position, t[1].position, t[2].position])).count()
-        as u32
+    tris.as_chunks::<3>()
+        .0
+        .iter()
+        .filter(|t| b.holds(&[t[0].position, t[1].position, t[2].position]))
+        .count() as u32
 }
 
 #[cfg(test)]

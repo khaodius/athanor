@@ -105,8 +105,8 @@ fn empty_tables() -> Box<NgTables> {
 }
 
 fn fill_keys(dst: &mut [NgKey; NG_KEY_COUNT], src: &[u8]) {
-    for (k, chunk) in dst.iter_mut().zip(src.chunks_exact(NG_KEY_WORDS * 4)) {
-        for (w, b) in k.iter_mut().zip(chunk.chunks_exact(4)) {
+    for (k, chunk) in dst.iter_mut().zip(src.as_chunks::<{ NG_KEY_WORDS * 4 }>().0.iter()) {
+        for (w, b) in k.iter_mut().zip(chunk.as_chunks::<4>().0.iter()) {
             *w = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
         }
     }
@@ -114,7 +114,7 @@ fn fill_keys(dst: &mut [NgKey; NG_KEY_COUNT], src: &[u8]) {
 
 fn fill_tables(dst: &mut NgTables, src: &[u8]) {
     let flat = dst.as_flattened_mut().as_flattened_mut();
-    for (w, b) in flat.iter_mut().zip(src.chunks_exact(4)) {
+    for (w, b) in flat.iter_mut().zip(src.as_chunks::<4>().0.iter()) {
         *w = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
     }
 }
@@ -176,7 +176,7 @@ impl Keys {
         let mut ng_keys = empty_keys();
         for (dst, src) in ng_keys.iter_mut().zip(&found.ng_keys) {
             let src = src.as_deref().unwrap_or_default();
-            for (w, b) in dst.iter_mut().zip(src.chunks_exact(4)) {
+            for (w, b) in dst.iter_mut().zip(src.as_chunks::<4>().0.iter()) {
                 *w = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
             }
         }
@@ -184,7 +184,7 @@ impl Keys {
         for (i, src) in found.ng_tables.iter().enumerate() {
             let t = &mut ng_tables[i / 16][i % 16];
             let src = src.as_deref().unwrap_or_default();
-            for (w, b) in t.iter_mut().zip(src.chunks_exact(4)) {
+            for (w, b) in t.iter_mut().zip(src.as_chunks::<4>().0.iter()) {
                 *w = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
             }
         }

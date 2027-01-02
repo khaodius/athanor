@@ -138,8 +138,7 @@ impl<'a> Archive<'a> {
                 athanor_crypto::decrypt_ng(&k.ng_tables, key, &mut names);
             }
         }
-        let toc: Box<[[u8; 16]]> =
-            toc_bytes.chunks_exact(16).map(|c| <[u8; 16]>::try_from(c).unwrap()).collect();
+        let toc: Box<[[u8; 16]]> = toc_bytes.as_chunks::<16>().0.iter().copied().collect();
 
         let archive = Self { data, name: name.into(), encryption, toc, names: names.into() };
         archive.validate()?;

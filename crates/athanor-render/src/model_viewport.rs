@@ -909,7 +909,7 @@ fn build_scene(
         let ibytes = m.mesh.indices.len() * 2;
         let ib =
             PreparedBuffer::new(device, ibytes as u64, D3D12_RESOURCE_STATE_INDEX_BUFFER, |d| {
-                for (o, i) in d.chunks_exact_mut(2).zip(&m.mesh.indices) {
+                for (o, i) in d.as_chunks_mut::<2>().0.iter_mut().zip(&m.mesh.indices) {
                     o.copy_from_slice(&i.to_le_bytes());
                 }
             })?;
@@ -1257,7 +1257,7 @@ fn render_thread(shared: &Shared, luid: LUID) -> Result<()> {
             list.SetGraphicsRootSignature(&pipes.root);
             bone_ring.reset();
             let (bb, off, bytes) = bone_ring.alloc(device, (MAX_BONES * 48) as u64, 256)?;
-            for (i, out) in bytes.chunks_exact_mut(48).enumerate() {
+            for (i, out) in bytes.as_chunks_mut::<48>().0.iter_mut().enumerate() {
                 let m = pose.get(i).unwrap_or(&BONE_IDENTITY);
                 for (r, row) in m.iter().enumerate() {
                     for (k, v) in row.iter().enumerate() {

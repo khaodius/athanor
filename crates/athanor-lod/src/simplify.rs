@@ -46,7 +46,7 @@ impl TriMesh {
     pub fn drop_degenerate(&mut self) {
         let mut corners = Vec::with_capacity(self.corners.len());
         let mut materials = Vec::with_capacity(self.materials.len());
-        for (t, m) in self.corners.chunks_exact(3).zip(&self.materials) {
+        for (t, m) in self.corners.as_chunks::<3>().0.iter().zip(&self.materials) {
             if t[0].0 != t[1].0 && t[1].0 != t[2].0 && t[0].0 != t[2].0 {
                 corners.extend_from_slice(t);
                 materials.push(*m);
@@ -177,9 +177,9 @@ pub fn simplify(m: &TriMesh, target: usize, max_error: f32) -> TriMesh {
     }
     let nv = m.positions.len();
     let mut tri_v: Vec<[u32; 3]> =
-        m.corners.chunks_exact(3).map(|t| [t[0].0, t[1].0, t[2].0]).collect();
+        m.corners.as_chunks::<3>().0.iter().map(|t| [t[0].0, t[1].0, t[2].0]).collect();
     let mut uv: Vec<[[f32; 2]; 3]> =
-        m.corners.chunks_exact(3).map(|t| [t[0].1, t[1].1, t[2].1]).collect();
+        m.corners.as_chunks::<3>().0.iter().map(|t| [t[0].1, t[1].1, t[2].1]).collect();
     let mut alive = vec![true; tris];
     let mut vtris: Vec<Vec<u32>> = vec![Vec::new(); nv];
     let mut quad = vec![Quadric::default(); nv];
@@ -426,7 +426,9 @@ mod tests {
         // Area is kept: no folds, no holes.
         let area: f64 = s
             .corners
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|t| {
                 let p = [t[0].0, t[1].0, t[2].0].map(|i| s.positions[i as usize]);
                 len(cross(sub(p[1], p[0]), sub(p[2], p[0]))) * 0.5

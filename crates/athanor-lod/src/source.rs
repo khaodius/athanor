@@ -117,7 +117,7 @@ impl<'a> GameModels<'a> {
             let max = idx.iter().copied().max().unwrap_or(0) as usize + 1;
             let verts = &verts[..max.min(verts.len())];
             model.mesh.positions.extend(verts.iter().map(|v| v.position));
-            for t in idx.chunks_exact(3) {
+            for t in idx.as_chunks::<3>().0 {
                 if t.iter().any(|&i| i as usize >= verts.len()) {
                     continue;
                 }
@@ -210,12 +210,12 @@ pub fn average_colour(t: &Texture<'_>) -> Option<[u8; 4]> {
             }
         }
         Format::A8R8G8B8 | Format::X8R8G8B8 => {
-            for p in bytes.chunks_exact(4) {
+            for p in bytes.as_chunks::<4>().0 {
                 add([p[2], p[1], p[0], if f == Format::X8R8G8B8 { 255 } else { p[3] }]);
             }
         }
         Format::A8B8G8R8 => {
-            for p in bytes.chunks_exact(4) {
+            for p in bytes.as_chunks::<4>().0 {
                 add([p[0], p[1], p[2], p[3]]);
             }
         }

@@ -234,8 +234,12 @@ impl Preview {
         }
         let d: &[u8] = &l.data;
         let s = if d.starts_with(&[0xFF, 0xFE]) {
-            let units: Vec<u16> =
-                d[2..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            let units: Vec<u16> = d[2..]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .collect();
             String::from_utf16_lossy(&units)
         } else {
             let d = d.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(d);

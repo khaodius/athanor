@@ -472,7 +472,7 @@ fn export_obj(
             let _ = writeln!(obj, "usemtl {mat}");
             let idx =
                 &m.mesh.indices[p.first_index as usize..(p.first_index + p.index_count) as usize];
-            for t in idx.chunks_exact(3) {
+            for t in idx.as_chunks::<3>().0 {
                 let [a, b, c] =
                     [t[0], t[1], t[2]].map(|i| base + p.base_vertex as usize + i as usize);
                 let _ = writeln!(obj, "f {a}/{a}/{a} {b}/{b}/{b} {c}/{c}/{c}");

@@ -268,7 +268,7 @@ pub fn to_ydr_xml(p: &Proxy) -> String {
 
     // Smooth normals by position: face normals weighted by area.
     let mut normals = vec![[0f32; 3]; p.mesh.positions.len()];
-    for t in p.mesh.corners.chunks_exact(3) {
+    for t in p.mesh.corners.as_chunks::<3>().0 {
         let v = [t[0].0, t[1].0, t[2].0].map(|i| p.mesh.positions[i as usize]);
         let a: [f32; 3] = std::array::from_fn(|k| v[1][k] - v[0][k]);
         let b: [f32; 3] = std::array::from_fn(|k| v[2][k] - v[0][k]);
@@ -385,7 +385,7 @@ pub fn to_ydr_xml(p: &Proxy) -> String {
             verts.clear();
             idx.clear();
         };
-        for (t, &m) in p.mesh.corners.chunks_exact(3).zip(&p.mesh.materials) {
+        for (t, &m) in p.mesh.corners.as_chunks::<3>().0.iter().zip(&p.mesh.materials) {
             if m != mat {
                 continue;
             }

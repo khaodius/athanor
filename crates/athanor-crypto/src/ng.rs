@@ -76,7 +76,7 @@ pub fn decrypt_ng_block(tables: &NgTables, key: &NgKey, mut s: [u32; 4]) -> [u32
 
 #[inline]
 fn decrypt_run(tables: &NgTables, key: &NgKey, data: &mut [u8]) {
-    for b in data.chunks_exact_mut(16) {
+    for b in data.as_chunks_mut::<16>().0 {
         let s = [
             u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
             u32::from_le_bytes([b[4], b[5], b[6], b[7]]),
@@ -177,8 +177,8 @@ pub(crate) mod tests {
         let plain: Vec<u8> = (0..len).map(|_| rng.next() as u8).collect();
         let mut fast = plain.clone();
         decrypt_ng(&t, &k, &mut fast);
-        for (i, block) in plain.chunks_exact(16).enumerate().step_by(97) {
-            let want = reference_block(&t, &k, block.try_into().unwrap());
+        for (i, block) in plain.as_chunks::<16>().0.iter().enumerate().step_by(97) {
+            let want = reference_block(&t, &k, *block);
             assert_eq!(&fast[i * 16..i * 16 + 16], &want, "block {i}");
         }
         assert_eq!(&fast[len - 9..], &plain[len - 9..], "tail must stay clear");

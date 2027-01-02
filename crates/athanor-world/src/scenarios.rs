@@ -278,7 +278,7 @@ fn points(
 }
 
 fn load_save(c: &MStruct<'_>) -> Vec<[u8; 96]> {
-    c.array_bytes(0, 96).chunks_exact(96).map(|b| b.try_into().unwrap()).collect()
+    c.array_bytes(0, 96).as_chunks::<96>().0.to_vec()
 }
 
 /// Reads a region from its resource.
@@ -332,7 +332,9 @@ pub fn parse_region(
             flags: c.u8(0),
             edges: c
                 .array_bytes(8, 2)
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|b| u16::from_le_bytes([b[0], b[1]]))
                 .collect(),
         })

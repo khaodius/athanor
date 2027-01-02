@@ -6473,8 +6473,9 @@ impl WorldRenderer {
             let bytes = (items.len() * std::mem::size_of::<GpuInstance>()) as u64;
             let marks = self.marks();
             let (buf, off, dst) = self.staging.alloc(device, bytes, 256)?;
-            for (it, out) in
-                items.iter().zip(dst.chunks_exact_mut(std::mem::size_of::<GpuInstance>()))
+            for (it, out) in items
+                .iter()
+                .zip(dst.as_chunks_mut::<{ std::mem::size_of::<GpuInstance>() }>().0.iter_mut())
             {
                 let w = &it.transform.0;
                 let inst = GpuInstance {

@@ -298,11 +298,13 @@ impl Package {
 /// Text from a file that may be UTF-8 (with or without a BOM) or UTF-16 with a BOM.
 pub fn decode_text(raw: &[u8]) -> String {
     if let Some(b) = raw.strip_prefix(&[0xFF, 0xFE]) {
-        let w: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let w: Vec<u16> =
+            b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
         return String::from_utf16_lossy(&w);
     }
     if let Some(b) = raw.strip_prefix(&[0xFE, 0xFF]) {
-        let w: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+        let w: Vec<u16> =
+            b.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
         return String::from_utf16_lossy(&w);
     }
     let b = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(raw);

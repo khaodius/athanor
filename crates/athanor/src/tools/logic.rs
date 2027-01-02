@@ -181,7 +181,9 @@ pub fn build_pattern(
             }
             let val = |d: u8| (d as char).to_digit(16).map(|v| v as u8);
             digits
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|p| Some(val(p[0])? << 4 | val(p[1])?))
                 .collect::<Option<Vec<u8>>>()
                 .ok_or("Not a hex string")?

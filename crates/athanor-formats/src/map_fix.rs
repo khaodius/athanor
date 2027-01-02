@@ -231,7 +231,7 @@ pub fn calc_extents(m: &MapData<'_>, inp: &FixInputs<'_>) -> Option<(Aabb, Aabb)
     let pos = d.array_bytes(8, 12);
     if !pos.is_empty() {
         let f = |b: &[u8], i: usize| f32::from_le_bytes(b[i..i + 4].try_into().unwrap());
-        let mut it = pos.chunks_exact(12).map(|c| [f(c, 0), f(c, 4), f(c, 8)]);
+        let mut it = pos.as_chunks::<12>().0.iter().map(|c| [f(c, 0), f(c, 4), f(c, 8)]);
         lights(&mut it, 20., 3000., &mut e, &mut s);
     }
     for b in m.box_occluders() {

@@ -2476,7 +2476,7 @@ impl Streamer {
             let Some(Some(mesh)) = known.get(&e.archetype) else { return };
             let inv = e.transform.inverse_affine();
             let (o, d) = (inv.transform_point(origin), inv.transform_dir(dir));
-            for tri in mesh.chunks_exact(3) {
+            for tri in mesh.as_chunks::<3>().0.iter() {
                 let v = |k: usize| Vec3::from_array(tri[k].position);
                 if let Some(h) = crate::collision::ray_triangle(o, d, &[v(0), v(1), v(2)])
                     && h > 0.
