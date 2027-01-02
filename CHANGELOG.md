@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2 - 2027-01-02
 
 - World view: a texture or model that fails to load is asked for again, where it stayed missing for
   the rest of the session and its surfaces drew white. The log names each failure, and each model
