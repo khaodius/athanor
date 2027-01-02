@@ -1694,12 +1694,14 @@ impl WorldView {
             let metres = |x: f32| format!("{x:.0} m");
             type Slide = (&'static str, &'static str, f32, (f32, f32, f32), String, SetF);
             #[rustfmt::skip]
-            let slides: [Slide; 18] = [
+            let slides: [Slide; 20] = [
                 ("rt-samples", "Paths a pixel", r.samples as f32, (1., 16., 1.), whole(r.samples), |s, x| s.world.tracing.samples = x as u32),
                 ("rt-bounces", "Bounces", r.bounces as f32, (0., 8., 1.), whole(r.bounces), |s, x| s.world.tracing.bounces = x as u32),
                 ("rt-lights", "Lamps tried at each hit", r.lights as f32, (1., 32., 1.), whole(r.lights), |s, x| s.world.tracing.lights = x as u32),
                 ("rt-sun", "Sun size (shadow softness)", r.sun_size, (0., 10., 0.01), format!("{:.2}°", r.sun_size), |s, x| s.world.tracing.sun_size = x),
                 ("rt-lamp", "Lamp size (shadow softness)", r.lamp_size, (0., 1., 0.01), format!("{:.2} m", r.lamp_size), |s, x| s.world.tracing.lamp_size = x),
+                ("rt-lamp-range", "Lamp range", r.lamp_range, (10., 20_000., 10.), metres(r.lamp_range), |s, x| s.world.tracing.lamp_range = x),
+                ("rt-lamp-count", "Most lamps lit", r.lamp_count as f32, (128., 65_536., 128.), whole(r.lamp_count), |s, x| s.world.tracing.lamp_count = x as u32),
                 ("rt-sky", "Sky light", r.sky, (0., 4., 0.05), times(r.sky), |s, x| s.world.tracing.sky = x),
                 ("rt-bounced", "Bounced light", r.bounced, (0., 4., 0.05), times(r.bounced), |s, x| s.world.tracing.bounced = x),
                 ("rt-lamps", "Lamp light", r.lamps, (0., 4., 0.05), times(r.lamps), |s, x| s.world.tracing.lamps = x),

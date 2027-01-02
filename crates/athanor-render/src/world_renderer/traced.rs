@@ -1516,7 +1516,7 @@ mod tests {
         };
         let mut grid = Vec::new();
         let lamps = [lamp];
-        light_grid(&lamps, cam.position, &mut grid);
+        super::super::lamps::lamp_grids(&lamps, cam.position, env.tracing.lamp_range, &mut grid);
         let items =
             [item(1, origin, &cam), item(2, [origin[0] + 0.5, origin[1] + 2., origin[2]], &cam)];
         let runs = [(0, 1, FULL), (1, 2, FULL)];

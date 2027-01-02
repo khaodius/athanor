@@ -35,6 +35,7 @@ use crate::world_pass::{
     WorldPass,
 };
 
+pub(crate) mod lamps;
 mod traced;
 use traced::{GrassView, GrassWanted, Rays, Scene, grass_in_view};
 
@@ -735,7 +736,7 @@ fn terrain_words(p: &Part, mut resolve: impl FnMut(TexRef) -> Option<u32>) -> [u
 
 /// How far from the camera drawable lights are gathered.
 const LIGHT_RANGE: f32 = 120.;
-/// The most drawable lights lit per frame, nearest first.
+/// The most drawable lights the rasterizer lights per frame, nearest first.
 const MAX_LIGHTS: usize = 128;
 
 /// A drawable light as the pixel shaders read it.
@@ -1778,6 +1779,8 @@ pub struct WorldRenderer {
     walks: u64,
     /// The frame's [`light_grid`].
     light_grid: Vec<[u32; 4]>,
+    /// The frame's [`lamps::lamp_grids`].
+    lamp_grids: Vec<u32>,
     perf: PerfSums,
     /// The last frame's item buffer, reused for the next.
     spare: Vec<DrawItem>,
@@ -2591,6 +2594,7 @@ impl WorldRenderer {
             walked: None,
             walks: 0,
             light_grid: Vec::new(),
+            lamp_grids: Vec::new(),
             guard: Guard::default(),
             anim_start: std::time::Instant::now(),
             last_record: None,
@@ -3633,13 +3637,21 @@ impl WorldRenderer {
     }
 
     /// The drawn entities' own lights that reach within [`LIGHT_RANGE`] (times the detail
-    /// distance) of the camera and are on at this hour, nearest first, at most [`MAX_LIGHTS`].
+    /// distance) of the camera and are on at this hour, nearest first, at most [`MAX_LIGHTS`];
+    /// and for the path tracer those its own settings reach.
     /// Lights fade out towards the range and towards the end of the list, so none pops as the
     /// camera moves, and each item gets the mask of the lights that reach its bounds, so a
     /// pixel only loops over those.
-    fn gather_lights(&self, items: &mut [DrawItem], cam: athanor_world::Vec3) -> Vec<GpuLight> {
+    fn gather_lights(
+        &self,
+        items: &mut [DrawItem],
+        cam: athanor_world::Vec3,
+        traced: bool,
+    ) -> (Vec<GpuLight>, Vec<GpuLight>) {
         let hour = self.env.hour;
-        let range = LIGHT_RANGE * self.env.detail_distance;
+        let near = LIGHT_RANGE * self.env.detail_distance;
+        let tracing = &self.env.tracing;
+        let range = if traced { near.max(tracing.lamp_range) } else { near };
         let mut out: Vec<(f32, GpuLight)> = Vec::new();
         let mut last = None;
         // Items come in runs of one archetype, few of which have lights.
@@ -3713,18 +3725,26 @@ impl WorldRenderer {
             }
         }
         out.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-        out.truncate(MAX_LIGHTS);
-        const RANK_FADE: usize = 16;
-        for (rank, (d, l)) in out.iter_mut().enumerate() {
-            let by_range = ((range - *d) / (range * 0.25)).clamp(0., 1.);
-            let by_rank = ((MAX_LIGHTS - rank) as f32 / RANK_FADE as f32).min(1.);
-            let f = by_range * by_rank;
-            l.colour = l.colour.map(|c| c * f);
-        }
-        out.retain(|(_, l)| l.colour.iter().any(|&c| c > 0.));
-        let lights: Vec<GpuLight> = out.into_iter().map(|(_, l)| l).collect();
+        // The nearest `most` within `range`, fading towards both limits.
+        let pick = |range: f32, most: usize| -> Vec<GpuLight> {
+            let fade = (most / 8) as f32;
+            out.iter()
+                .take(most)
+                .take_while(|(d, _)| *d <= range)
+                .enumerate()
+                .filter_map(|(rank, &(d, mut l))| {
+                    let by_range = ((range - d) / (range * 0.25)).clamp(0., 1.);
+                    let by_rank = ((most - rank) as f32 / fade).min(1.);
+                    l.colour = l.colour.map(|c| c * by_range * by_rank);
+                    l.colour.iter().any(|&c| c > 0.).then_some(l)
+                })
+                .collect()
+        };
+        let lamps =
+            if traced { pick(tracing.lamp_range, tracing.lamp_count as usize) } else { Vec::new() };
+        let (range, lights) = (near, pick(near, MAX_LIGHTS));
         if lights.is_empty() {
-            return lights;
+            return (lights, lamps);
         }
         let reach = lights.iter().map(|l| l.falloff + l.extent).fold(0., f32::max);
         let mask = |it: &mut DrawItem| {
@@ -3751,7 +3771,7 @@ impl WorldRenderer {
         } else {
             items.iter_mut().for_each(mask);
         }
-        lights
+        (lights, lamps)
     }
 
     /// Copies frame constants into this frame's staging memory; returns their GPU address.
@@ -6607,12 +6627,12 @@ impl WorldRenderer {
             // About 20 cm of depth over the 3 km range, beside the rasterizer bias.
             fc.shadow = [1., 1. / SHADOW_SIZE as f32, 0.00007, CASCADES.len() as f32];
         }
-        let lights = if self.env.hd_lights && self.env.render_mode == 0 {
-            self.gather_lights(&mut items, cam.position)
+        let (lights, lamps) = if self.env.hd_lights && self.env.render_mode == 0 {
+            self.gather_lights(&mut items, cam.position, plan.trace)
         } else {
-            Vec::new()
+            Default::default()
         };
-        fc.opts[2] = lights.len() as f32;
+        fc.opts[2] = lights.len().max(lamps.len()) as f32;
         let cb_va = self.frame_buffer(device, &fc)?;
         // The rasterizer's picture is scaled after it is drawn; the tracer's comes scaled.
         let (sw, sh) = if plan.trace { plan.out } else { plan.render };
@@ -6945,12 +6965,11 @@ impl WorldRenderer {
             rays.build(list, &mut self.heap, &what, &mut self.models, &mut self.grass, ro)?;
             crate::rt::alive(device, "building the ray tracing structures")?;
             if plan.trace {
-                // SAFETY: the grid's masks and `GpuLight` are plain words and floats.
-                let lit: [&[u8]; 2] = if lights.is_empty() {
-                    [&[]; 2]
-                } else {
-                    unsafe { [plain(&self.light_grid), plain(&lights)] }
-                };
+                // Made for no lamps too: the shader looks whenever either renderer has some.
+                let range = self.env.tracing.lamp_range;
+                lamps::lamp_grids(&lamps, cam.position, range, &mut self.lamp_grids);
+                // SAFETY: the grids and `GpuLight` are plain words and floats.
+                let lit: [&[u8]; 2] = unsafe { [plain(&self.lamp_grids), plain(&lamps)] };
                 let mark = if self.env.tracing.denoiser == Denoiser::Accumulate {
                     still_mark(&fc, &self.env.tracing, selected, scene_mark(&items, self.arrivals))
                 } else {

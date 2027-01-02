@@ -5,6 +5,9 @@
 - World view: a texture or model that fails to load is asked for again, where it stayed missing for
   the rest of the session and its surfaces drew white. The log names each failure, and each model
   drawn without one of its textures.
+- Path tracing: lamps are lit up to 1 km away instead of only the 128 nearest the camera. Lamp
+  range (10 m to 20 km) and Most lamps lit (128 to 65,536) in the ray tracing settings change it,
+  and `ath graphics --set lamp_range=5000` does from the command line.
 
 ## 0.1.1 - 2027-01-02
 

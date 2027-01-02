@@ -101,6 +101,11 @@ pub struct Tracing {
     pub sun_size: f32,
     /// The lamps' radius in metres, 0 to 1.
     pub lamp_size: f32,
+    /// How far from the camera lamps are lit, in metres, 10 to 20000. A lamp has to be drawn to
+    /// light anything, so the LOD distance limits it too.
+    pub lamp_range: f32,
+    /// The most lamps lit, nearest first, 128 to 65536.
+    pub lamp_count: u32,
     /// Strengths, 0 to 4 (emissive 0 to 20): the sky's light, bounced light, lamps, and the
     /// light lit signs and windows throw.
     pub sky: f32,
@@ -149,6 +154,8 @@ impl Tracing {
             lights: 8,
             sun_size: 0.53,
             lamp_size: 0.08,
+            lamp_range: 1000.,
+            lamp_count: 4096,
             sky: 1.,
             bounced: 1.,
             lamps: 1.,
@@ -216,11 +223,13 @@ impl Tracing {
         self.samples = self.samples.clamp(1, 16);
         self.bounces = self.bounces.min(8);
         self.lights = self.lights.clamp(1, 32);
+        self.lamp_count = self.lamp_count.clamp(128, 65_536);
         self.history = self.history.clamp(1, 128);
         self.blur_passes = self.blur_passes.min(5);
         for (v, or, lo, hi) in [
             (&mut self.sun_size, d.sun_size, 0., 10.),
             (&mut self.lamp_size, d.lamp_size, 0., 1.),
+            (&mut self.lamp_range, d.lamp_range, 10., 20_000.),
             (&mut self.sky, d.sky, 0., 4.),
             (&mut self.bounced, d.bounced, 0., 4.),
             (&mut self.lamps, d.lamps, 0., 4.),

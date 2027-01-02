@@ -101,7 +101,7 @@ pub struct Frame<'a> {
     pub records: &'a [Record],
     pub materials: &'a [Material],
     pub grass: &'a [GrassBatch],
-    /// The light grid, then the lights.
+    /// The lamp grids, then the lamps.
     pub lights: [&'a [u8]; 2],
     /// graphics.ytd's ripple and colour maps.
     pub water: [u32; 3],

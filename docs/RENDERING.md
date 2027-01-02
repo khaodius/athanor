@@ -17,6 +17,10 @@ softness of sun and lamp shadows, reflections and the roughness they stop at, ra
 much is kept behind the camera, grass, the limit on bright specks and the denoiser. The denoiser
 is NVIDIA's Ray Reconstruction where it runs and the built-in one elsewhere.
 
+**Lamp range** sets how far from the camera lamps are lit, from 10 m to 20 km, and **Most lamps
+lit** how many at once, from 128 to 65,536, nearest first. A lamp lights only while it is drawn, so
+for far streets raise the LOD distance too.
+
 DLSS works with both renderers: Super Resolution from Quality to Ultra Performance, or DLAA at
 native resolution. Frame generation shows two to four frames for each one drawn, as far as the
 card allows. It adds a drawn frame of delay; the view already follows the mouse between drawn

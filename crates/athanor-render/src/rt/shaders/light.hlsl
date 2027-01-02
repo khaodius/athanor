@@ -1,8 +1,23 @@
 // Direct light at a surface, and paths of bounced light.
 #include "scene.hlsl"
 
+// The lamps reaching a part of the map, from grids nested around the camera, the finest that
+// holds the point: where their numbers begin, and how many there are. `lamps.rs` lays them out.
+uint2 lampsNear(float3 wp) {
+    static const int3 GRID = int3(32, 32, 16);
+    uint levels = lightData.Load(4);
+    float size = 8.0;
+    for (uint k = 0; k < levels; k++) {
+        int3 c = int3(floor(wp / size)) - int3(floor(cam.xyz / size)) + GRID / 2;
+        if (all(c >= 0) && all(c < GRID))
+            return lightData.Load2(16 + (((k * GRID.z + c.z) * GRID.y + c.y) * GRID.x + c.x) * 8);
+        size *= 2;
+    }
+    return 0;
+}
+
 Light lamp(uint k) {
-    uint o = 131072 + k * 80;
+    uint o = lightData.Load(0) + k * 80;
     uint4 a = lightData.Load4(o), b = lightData.Load4(o + 16), c = lightData.Load4(o + 32);
     uint4 d = lightData.Load4(o + 48);
     Light l;
@@ -98,11 +113,8 @@ void direct(Surf s, float3 v, bool glossy, inout uint rng, out float3 diff, out 
     }
     if (opts.z < 0.5) return;
     float3 wp = s.p + cam.xyz;
-    int3 cell = clamp(int3(floor(wp * 0.25) - floor(cam.xyz * 0.25)) + int3(16, 16, 4),
-        0, int3(31, 31, 7));
-    uint4 lm = lightData.Load4(((cell.z * 32 + cell.y) * 32 + cell.x) * 16);
-    uint4 bits = countbits(lm);
-    uint n = bits.x + bits.y + bits.z + bits.w;
+    uint2 near = lampsNear(wp);
+    uint n = near.y;
     if (n == 0) return;
     uint tries = min(lightTries, n);
     // Every lamp in turn when there are few, from a random start; otherwise random picks.
@@ -112,11 +124,7 @@ void direct(Surf s, float3 v, bool glossy, inout uint rng, out float3 diff, out 
     float pDist = 0, pRadius = 0;
     for (uint i = 0; i < tries; i++) {
         uint k = tries == n ? (start + i) % n : min(uint(rnd(rng) * n), n - 1);
-        uint w = 0;
-        while (w < 3 && k >= bits[w]) { k -= bits[w]; w++; }
-        uint m = lm[w];
-        while (k > 0) { m &= m - 1; k--; }
-        Light lp = lamp(w * 32 + firstbitlow(m));
+        Light lp = lamp(lightData.Load(near.x + k * 4));
         float3 ld; float dist;
         float3 c = lampAt(lp, s.p, s.inside, ld, dist);
         float want = lum(c) * (saturate(dot(s.n, ld)) + 0.02);
