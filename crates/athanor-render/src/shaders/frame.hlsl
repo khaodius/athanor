@@ -138,6 +138,10 @@ float4 waterFlowParams() {
     return float4(t1 * 0.5, t2 * 0.5, s1, s2);
 }
 
+// How much the sea hides what is under it. Near the camera the bed shows through a little; far
+// off nothing does, or the square of sea bed modelled around an island shows as one.
+float waterCover(float dist) { return lerp(0.9, 1.0, smoothstep(50.0, 400.0, dist)); }
+
 // The sky with its sun, moon and stars.
 float3 skyPicture(float3 d) {
     float3 c = skyColour(d);

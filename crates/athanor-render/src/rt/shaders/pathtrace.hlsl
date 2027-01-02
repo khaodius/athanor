@@ -179,7 +179,7 @@ void main(uint2 px : SV_DispatchThreadID) {
                     fogc = heapTex[waterTex.z].SampleLevel(clampLin, float2(tc.x, 1 - tc.y), 0).rgb;
                 }
                 c.albedo = fogc;
-                a = 0.9;
+                a = (c.flags & F_WATER_QUADS) ? waterCover(l.t) : 0.9;
                 if (dot(c.n, d) > 0) c.n = reflect(c.n, d);
                 fres = 0.02 + 0.98 * schlick(saturate(-dot(d, c.n)));
                 c.rough = 0.05;

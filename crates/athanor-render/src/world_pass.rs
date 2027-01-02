@@ -816,7 +816,7 @@ WOut vs(WIn i) {
 // stronger specular.
 float4 ps(WOut i) : SV_Target {
     float3 n = waterNormal(i.wp, float3(0, 0, 1), i.a, float2(0.02, 0.03), mat.xyz, extra);
-    return waterLit(i.wp, n, waterColour(i.wp, extra.z), 0.9, 4.2, true);
+    return waterLit(i.wp, n, waterColour(i.wp, extra.z), waterCover(distance(i.wp, cam.xyz)), 4.2, true);
 }
 "#;
 

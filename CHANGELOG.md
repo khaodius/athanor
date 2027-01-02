@@ -8,7 +8,8 @@
 - World view: the sea reaches the horizon. It stopped where the game's water files do, a few
   kilometres offshore, and the island's water stuck out past the main map's, which showed as a
   slanted cut on the horizon. Where the two files overlap the water is no longer drawn twice,
-  and with Cayo Perico off the sea closes over the hole its land left.
+  and with Cayo Perico off the sea closes over the hole its land left. The sea bed around Cayo
+  Perico no longer shows as a dark square from high up.
 - World view: the map no longer flickers when the camera moves high above it. Single frames drew
   a piece of the clouds in front of everything.
 - World view: with Cayo Perico off, its lamps no longer hang over the sea at night.
